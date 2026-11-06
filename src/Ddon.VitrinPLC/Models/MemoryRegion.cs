@@ -13,6 +13,7 @@ public sealed class MemoryRegion
 
     public BufferSlice Data => _data;
     public int Length => _data.Length;
+    public int StartOffset => _data.Offset;
 
     public MemoryRegion(string regionKey, string area, BufferSlice initial)
     {

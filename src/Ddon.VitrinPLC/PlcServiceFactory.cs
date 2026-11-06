@@ -13,26 +13,24 @@ namespace Ddon.VitrinPLC
             PlcHostOptions options,
             IServiceProvider sp)
         {
-            var parser = client.Parser;
-            var registry = new TagRegistry();
+            var registry = new TagRegistry(client.Parser);
             foreach (var tag in options.Tags)
                 registry.Register(tag);
 
-            var mirror = new PlcMemoryMirror(options.Endian, parser);
+            var mirror = new PlcMemoryMirror(options.Endian);
             foreach (var r in options.Regions)
                 mirror.RegisterRegion(r.Key, r.Area);
-            foreach (var tag in registry.GetAll())
+            foreach (var tag in registry.GetCompiled())
             {
-                var addr = parser.Parse(tag.Address, tag.Type);
-                try { mirror.RegisterRegion(addr.RegionKey, addr.Area); }
+                try { mirror.RegisterRegion(tag.RegionKey, tag.Area); }
                 catch { }
             }
 
             var notifier = new ChangeNotifier();
 
-            var engine = ActivatorUtilities.CreateInstance<PlcSyncEngine>(sp, client, mirror, registry, notifier, options.ScanInterval, parser);
+            var engine = ActivatorUtilities.CreateInstance<PlcSyncEngine>(sp, client, mirror, registry, notifier, options.ScanInterval);
 
-            var session = ActivatorUtilities.CreateInstance<PlcSession>(sp, registry, mirror, notifier, client, options.Endian, parser);
+            var session = ActivatorUtilities.CreateInstance<PlcSession>(sp, registry, mirror, notifier, client, options.Endian);
 
             return new PlcServiceGroup(registry, mirror, notifier, engine, session);
         }

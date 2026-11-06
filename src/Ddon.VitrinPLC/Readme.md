@@ -174,10 +174,12 @@ public interface IPlcClient : IDisposable
 | 西门子 | `DB1.DBD0` | DB 块双字（Float/Int32） |
 | 西门子 | `DB1.DBX10.5` | DB 块第 10 字节第 5 位 |
 | 西门子 | `DB1.DBW4` / `DB1.DBB8` | DB 块字 / 字节 |
-| 西门子 | `M0.0` / `MW10` / `MD20` | M 区位/字/双字 |
 | 三菱 | `D100` / `M200` / `X0` / `Y0` | D/M/X/Y 区 |
 | 欧姆龙 | `D100` / `W0` / `CIO0` | DM/W/CIO 区 |
 | Modbus | `400001` / `000001` | 保持寄存器/线圈 |
+
+> 西门子当前**只支持 DB 块**，`M` / `I` / `Q` / `T` / `C` / `PI` 区域已移除，写入这些地址会在注册阶段直接抛 `NotSupportedException`。
+> 多 DB 块（`DB100` / `DB200` / `DB300` …）天然支持：每个 DB 独立成一个镜像区域，各发一次读取请求。
 
 ## 写入时序
 

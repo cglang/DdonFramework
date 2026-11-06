@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Ddon.VitrinPLC.Abstractions;
@@ -17,9 +16,9 @@ namespace Ddon.VitrinPLC.SyncEngine
         private readonly ITagRegistry _registry;
         private readonly IChangeNotifier _notifier;
         private readonly int _scanInterval;
-        private readonly IPlcAddressParser _parser;
         private readonly ILogger<PlcSyncEngine> _logger;
 
+        private IReadOnlyList<PlcRegionPlan> _plan;
         private CancellationTokenSource _cts;
         private Task _runTask;
 
@@ -32,16 +31,17 @@ namespace Ddon.VitrinPLC.SyncEngine
             ITagRegistry registry,
             IChangeNotifier notifier,
             int scanInterval,
-            ILogger<PlcSyncEngine> logger,
-            IPlcAddressParser parser)
+            ILogger<PlcSyncEngine> logger)
         {
             _client = client;
             _mirror = mirror;
             _registry = registry;
             _notifier = notifier;
             _scanInterval = scanInterval;
-            _parser = parser;
             _logger = logger;
+
+            _registry.TagRegistered += OnTagsChanged;
+            _registry.TagUnregistered += OnTagsChanged;
         }
 
         public async Task StartAsync(CancellationToken ct = default)
@@ -92,40 +92,28 @@ namespace Ddon.VitrinPLC.SyncEngine
         {
             var sw = Stopwatch.StartNew();
             var changes = new List<TagChange>();
-            var tags = _registry.GetAll();
+            var plan = GetPlan();
 
-            var regionGroups = GroupTagsByRegion(tags);
-
-            foreach (var (regionKey, regionTags) in regionGroups)
+            foreach (var region in plan)
             {
-                int minOff = int.MaxValue, maxOff = 0;
-                foreach (var tag in regionTags)
-                {
-                    var addr = _parser.Parse(tag.Address, tag.Type);
-                    int size = PlcByteSize.Get(tag.Type, tag.StringLength);
-                    minOff = Math.Min(minOff, addr.ByteOffset);
-                    maxOff = Math.Max(maxOff, addr.ByteOffset + size);
-                }
+                var newData = await ReadRegionAsync(region, ct);
+                var oldData = _mirror.ApplySnapshot(region.RegionKey, newData);
 
-                int length = maxOff - minOff;
-                var area = _parser.Parse(regionTags[0].Address, regionTags[0].Type).Area;
-
-                byte[] rawSegment = await _client.ReadBytesAsync(area, minOff, length, ct);
-
-                var newData = new BufferSlice(rawSegment, minOff);
-                var oldData = _mirror.ApplySnapshot(regionKey, newData);
-
-                foreach (var tag in regionTags)
+                foreach (var tag in region.Tags)
                 {
                     try
                     {
-                        var addr = _parser.Parse(tag.Address, tag.Type);
-                        object oldV = ReadFromData(oldData, addr, tag);
-                        object newV = ReadFromData(newData, addr, tag);
+                        var oldV = ReadValue(oldData, tag);
+                        var newV = ReadValue(newData, tag);
 
                         if (!Equals(oldV, newV))
                         {
-                            changes.Add(new TagChange { Tag = tag, OldValue = oldV, NewValue = newV });
+                            changes.Add(new TagChange
+                            {
+                                Tag = tag.Definition,
+                                OldValue = oldV,
+                                NewValue = newV
+                            });
                             _logger.LogTrace("变化: {Tag} {Old} → {New}", tag.Name, oldV, newV);
                         }
                     }
@@ -148,39 +136,77 @@ namespace Ddon.VitrinPLC.SyncEngine
             });
         }
 
-        private Dictionary<string, List<TagDefinition>> GroupTagsByRegion(
-            IReadOnlyList<TagDefinition> tags)
+        private IReadOnlyList<PlcRegionPlan> GetPlan()
         {
-            var dict = new Dictionary<string, List<TagDefinition>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var tag in tags)
-            {
-                var key = _parser.Parse(tag.Address, tag.Type).RegionKey;
-                if (!dict.TryGetValue(key, out var list))
-                    dict[key] = list = new List<TagDefinition>();
-                list.Add(tag);
-            }
-            return dict;
+            var cached = Volatile.Read(ref _plan);
+            if (cached is not null) return cached;
+
+            var built = _client.Planner.Plan(_registry.GetCompiled());
+            Volatile.Write(ref _plan, built);
+            return built;
         }
 
-        private object ReadFromData(BufferSlice data, ParsedAddress addr, TagDefinition tag)
+        private void OnTagsChanged(object sender, object e) => Volatile.Write(ref _plan, null);
+
+        private async Task<BufferSlice> ReadRegionAsync(PlcRegionPlan region, CancellationToken ct)
         {
+            if (region.Blocks.Count == 1)
+            {
+                var block = region.Blocks[0];
+                var raw = await _client.ReadBytesAsync(block.Area, block.StartOffset, block.Length, ct);
+                if (block.StartOffset == region.StartOffset && raw.Length == region.Length)
+                    return new BufferSlice(raw, region.StartOffset);
+
+                var single = new byte[region.Length];
+                CopyBlock(single, region.StartOffset, block, raw);
+                return new BufferSlice(single, region.StartOffset);
+            }
+
+            var buffer = new byte[region.Length];
+            foreach (var block in region.Blocks)
+            {
+                var raw = await _client.ReadBytesAsync(block.Area, block.StartOffset, block.Length, ct);
+                CopyBlock(buffer, region.StartOffset, block, raw);
+            }
+            return new BufferSlice(buffer, region.StartOffset);
+        }
+
+        private static void CopyBlock(byte[] buffer, int regionStart, PlcReadBlock block, byte[] raw)
+        {
+            if (raw is null || raw.Length == 0) return;
+
+            var offset = block.StartOffset - regionStart;
+            if (offset < 0 || offset >= buffer.Length) return;
+
+            var count = Math.Min(raw.Length, Math.Min(block.Length, buffer.Length - offset));
+            if (count > 0)
+                Buffer.BlockCopy(raw, 0, buffer, offset, count);
+        }
+
+        private object ReadValue(BufferSlice data, CompiledTag tag)
+        {
+            var addr = tag.Address;
+            var endian = _mirror.Endian;
+
             return tag.Type switch
             {
-                PlcDataType.Bool => PlcCodec.Read<bool>(data, addr, endian: _mirror.Endian),
-                PlcDataType.Byte => PlcCodec.Read<byte>(data, addr, endian: _mirror.Endian),
-                PlcDataType.Int16 => PlcCodec.Read<short>(data, addr, endian: _mirror.Endian),
-                PlcDataType.UInt16 => PlcCodec.Read<ushort>(data, addr, endian: _mirror.Endian),
-                PlcDataType.Int32 => PlcCodec.Read<int>(data, addr, endian: _mirror.Endian),
-                PlcDataType.UInt32 => PlcCodec.Read<uint>(data, addr, endian: _mirror.Endian),
-                PlcDataType.Float => PlcCodec.Read<float>(data, addr, endian: _mirror.Endian),
-                PlcDataType.Double => PlcCodec.Read<double>(data, addr, endian: _mirror.Endian),
-                PlcDataType.String => PlcCodec.Read<string>(data, addr, tag.StringLength, _mirror.Endian),
+                PlcDataType.Bool => PlcCodec.Read<bool>(data, addr, 0, endian),
+                PlcDataType.Byte => PlcCodec.Read<byte>(data, addr, 0, endian),
+                PlcDataType.Int16 => PlcCodec.Read<short>(data, addr, 0, endian),
+                PlcDataType.UInt16 => PlcCodec.Read<ushort>(data, addr, 0, endian),
+                PlcDataType.Int32 => PlcCodec.Read<int>(data, addr, 0, endian),
+                PlcDataType.UInt32 => PlcCodec.Read<uint>(data, addr, 0, endian),
+                PlcDataType.Float => PlcCodec.Read<float>(data, addr, 0, endian),
+                PlcDataType.Double => PlcCodec.Read<double>(data, addr, 0, endian),
+                PlcDataType.String => PlcCodec.Read<string>(data, addr, tag.StringLength, endian),
                 _ => throw new NotSupportedException()
             };
         }
 
         public async ValueTask DisposeAsync()
         {
+            _registry.TagRegistered -= OnTagsChanged;
+            _registry.TagUnregistered -= OnTagsChanged;
             await StopAsync();
         }
     }

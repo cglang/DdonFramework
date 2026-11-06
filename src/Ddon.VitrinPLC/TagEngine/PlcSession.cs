@@ -16,7 +16,6 @@ namespace Ddon.VitrinPLC.TagEngine
         private readonly ILogger<PlcSession> _logger;
         private readonly IPlcClient _client;
         private readonly EndianFormat _endian;
-        private readonly IPlcAddressParser _parser;
 
         public PlcSession(
             ITagRegistry registry,
@@ -24,16 +23,14 @@ namespace Ddon.VitrinPLC.TagEngine
             IChangeNotifier notifier,
             ILogger<PlcSession> logger,
             IPlcClient client,
-            EndianFormat endian,
-            IPlcAddressParser parser)
+            EndianFormat endian)
         {
             _registry = registry;
             _mirror = mirror;
             _notifier = notifier;
             _logger = logger;
-            this._client = client;
-            this._endian = endian;
-            _parser = parser;
+            _client = client;
+            _endian = endian;
         }
 
         public IPlcMemoryMirror Mirror => _mirror;
@@ -41,63 +38,42 @@ namespace Ddon.VitrinPLC.TagEngine
 
         public T Get<T>(string tagName)
         {
-            var tag = _registry.Resolve(tagName);
+            var tag = _registry.ResolveCompiled(tagName);
             return _mirror.Read<T>(tag);
         }
 
         public async Task<WriteResult> SetAsync<T>(string tagName, T value, CancellationToken ct = default)
         {
-            var tag = _registry.Resolve(tagName);
+            var tag = _registry.ResolveCompiled(tagName);
             _logger.LogDebug("SetAsync: {Tag} = {Value}", tagName, value);
+
             try
             {
-                var addr = _parser.Parse(tag.Address, tag.Type);
+                var addr = tag.Address;
+                var bytes = PlcCodec.Encode(value, tag.Type, _endian, addr.ByteOffset, addr.BitIndex, tag.StringLength);
 
-                byte[] bytes;
                 if (tag.Type == PlcDataType.Bool)
                 {
-                    bytes = PlcCodec.Encode(value, tag.Type, _endian, addr.ByteOffset, addr.BitIndex, tag.StringLength);
                     var region = _mirror.GetRegion(addr.RegionKey);
                     bytes[0] = SetBit(region.ReadByte(addr.ByteOffset), addr.BitIndex, Convert.ToBoolean(value));
                 }
-                else
-                {
-                    bytes = PlcCodec.Encode(value, tag.Type, _endian, addr.ByteOffset, addr.BitIndex, tag.StringLength);
-                }
 
                 _logger.LogDebug("写入 PLC: {Tag}={Value} @ {Address} ({Bytes} bytes)",
-                    tag.Name, value, tag.Address, bytes.Length);
+                    tag.Name, value, addr.Original, bytes.Length);
 
-                await _client.WriteBytesAsync(tag.Address, bytes, ct);
+                await _client.WriteBytesAsync(addr, bytes, ct);
 
                 _logger.LogInformation("写入成功: {Tag}={Value} (等待扫描确认)", tag.Name, value);
                 return WriteResult.Ok(tag.Name, value);
             }
             catch (OperationCanceledException)
             {
-                return WriteResult.Fail(tag.Name, "操作已取消");
+                return WriteResult.Fail(tagName, "操作已取消");
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "写入失败: {Tag}", tag.Name);
-                return WriteResult.Fail(tag.Name, ex.Message, ex);
-            }
-
-            static byte SetBit(byte value, int bitIndex, bool setToOne)
-            {
-                if (bitIndex < 0 || bitIndex > 7)
-                    throw new ArgumentOutOfRangeException(nameof(bitIndex), "bitIndex must be 0~7");
-
-                if (setToOne)
-                {
-                    // 置 1
-                    return (byte)(value | 1 << bitIndex);
-                }
-                else
-                {
-                    // 置 0
-                    return (byte)(value & ~(1 << bitIndex));
-                }
+                _logger.LogError(ex, "写入失败: {Tag}", tagName);
+                return WriteResult.Fail(tagName, ex.Message, ex);
             }
         }
 
@@ -116,14 +92,24 @@ namespace Ddon.VitrinPLC.TagEngine
         public void AddTag(TagDefinition tag)
         {
             _registry.Register(tag);
-            var addr = _parser.Parse(tag.Address, tag.Type);
-            try { _mirror.RegisterRegion(addr.RegionKey, addr.Area); }
+            var compiled = _registry.ResolveCompiled(tag.Name);
+            try { _mirror.RegisterRegion(compiled.RegionKey, compiled.Area); }
             catch { }
         }
 
         public bool RemoveTag(string tagName)
         {
             return _registry.Unregister(tagName);
+        }
+
+        private static byte SetBit(byte value, int bitIndex, bool setToOne)
+        {
+            if (bitIndex < 0 || bitIndex > 7)
+                throw new ArgumentOutOfRangeException(nameof(bitIndex), "bitIndex must be 0~7");
+
+            return setToOne
+                ? (byte)(value | (1 << bitIndex))
+                : (byte)(value & ~(1 << bitIndex));
         }
     }
 }

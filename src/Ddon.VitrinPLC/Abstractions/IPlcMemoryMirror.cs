@@ -10,7 +10,7 @@ namespace Ddon.VitrinPLC.Abstractions
         DateTime LastUpdateTime { get; }
         EndianFormat Endian { get; }
         BufferSlice GetRegion(string region);
-        T Read<T>(TagDefinition tag);
+        T Read<T>(CompiledTag tag);
         BufferSlice ApplySnapshot(string regionKey, BufferSlice newData);
         IReadOnlyDictionary<string, MemoryRegionInfo> GetRegionInfo();
         void RegisterRegion(string regionKey, string area);

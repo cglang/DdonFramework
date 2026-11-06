@@ -14,36 +14,30 @@ namespace Ddon.VitrinPLC.SyncEngine
     public sealed class WriteCommandService : IWriteCommandService
     {
         private readonly IPlcClient _client;
-        private readonly ITagRegistry _registry;
         private readonly EndianFormat _endian;
-        private readonly IPlcAddressParser _parser;
         private readonly ILogger<WriteCommandService> _logger;
 
         public WriteCommandService(
             IPlcClient client,
-            ITagRegistry registry,
             EndianFormat endian,
-            ILogger<WriteCommandService> logger,
-            IPlcAddressParser parser)
+            ILogger<WriteCommandService> logger)
         {
             _client = client;
-            _registry = registry;
             _endian = endian;
-            _parser = parser;
             _logger = logger;
         }
 
-        public async Task<WriteResult> ExecuteAsync<T>(TagDefinition tag, T value, CancellationToken ct = default)
+        public async Task<WriteResult> ExecuteAsync<T>(CompiledTag tag, T value, CancellationToken ct = default)
         {
             try
             {
-                var addr = _parser.Parse(tag.Address, tag.Type);
+                var addr = tag.Address;
                 var bytes = PlcCodec.Encode(value, tag.Type, _endian, addr.ByteOffset, addr.BitIndex, tag.StringLength);
 
                 _logger.LogDebug("写入 PLC: {Tag}={Value} @ {Address} ({Bytes} bytes)",
-                    tag.Name, value, tag.Address, bytes.Length);
+                    tag.Name, value, addr.Original, bytes.Length);
 
-                await _client.WriteBytesAsync(tag.Address, bytes, ct);
+                await _client.WriteBytesAsync(addr, bytes, ct);
 
                 _logger.LogInformation("写入成功: {Tag}={Value} (等待扫描确认)", tag.Name, value);
                 return WriteResult.Ok(tag.Name, value);

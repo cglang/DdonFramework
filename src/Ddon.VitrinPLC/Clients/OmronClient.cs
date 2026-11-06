@@ -26,6 +26,7 @@ namespace Ddon.VitrinPLC.Clients
         public string Name        => _options.Name;
         public bool   IsConnected => _tcp?.Connected ?? false;
         public IPlcAddressParser Parser { get; } = new OmronAddressParser();
+        public IPlcReadPlanner Planner { get; } = new BlockReadPlanner(align: 2, maxBlockLength: 1000);
 
         public OmronClient(OmronOptions options, ILogger<OmronClient> logger)
         {
@@ -70,14 +71,13 @@ namespace Ddon.VitrinPLC.Clients
             finally { _semaphore.Release(); }
         }
 
-        public async Task WriteBytesAsync(string address, byte[] data, CancellationToken ct = default)
+        public async Task WriteBytesAsync(ParsedAddress address, byte[] data, CancellationToken ct = default)
         {
             await _semaphore.WaitAsync(ct);
             try
             {
-                var addr       = Parser.Parse(address, PlcDataType.Int16);
-                var (code, _)  = GetMemoryArea(addr.Area);
-                var finsCmd    = BuildFinsWrite(code, addr.ByteOffset / 2, data);
+                var (code, _)  = GetMemoryArea(address.Area);
+                var finsCmd    = BuildFinsWrite(code, address.ByteOffset / 2, data);
                 var frame      = WrapFins(finsCmd);
                 await _stream.WriteAsync(frame, ct);
                 await _stream.FlushAsync(ct);
@@ -85,6 +85,9 @@ namespace Ddon.VitrinPLC.Clients
             }
             finally { _semaphore.Release(); }
         }
+
+        public Task WriteBytesAsync(string address, byte[] data, CancellationToken ct = default) =>
+            WriteBytesAsync(Parser.Parse(address, PlcDataType.Int16), data, ct);
 
         // ─────────────────────────────────────────────
         // FINS 帧构造

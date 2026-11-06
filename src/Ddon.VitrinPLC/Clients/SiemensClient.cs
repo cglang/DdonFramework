@@ -23,6 +23,7 @@ namespace Ddon.VitrinPLC.Clients
         public string Name => _options.Name;
         public bool IsConnected => _plc?.IsConnected ?? false;
         public IPlcAddressParser Parser { get; } = new SiemensAddressParser();
+        public IPlcReadPlanner Planner { get; } = new BlockReadPlanner(maxBlockLength: 200);
 
         public SiemensClient(SiemensOptions options, ILogger<SiemensClient> logger)
         {
@@ -54,7 +55,7 @@ namespace Ddon.VitrinPLC.Clients
             {
                 _logger.LogTrace("读取: {Area} offset={Start} len={Length}", area, start, length);
 
-                var (_, dbNumber) = ParseArea(area);
+                var dbNumber = ParseDbNumber(area);
 
                 return await _plc.ReadBytesAsync(DataType.DataBlock, dbNumber, start, length, ct);
             }
@@ -64,16 +65,16 @@ namespace Ddon.VitrinPLC.Clients
             }
         }
 
-        public async Task WriteBytesAsync(string address, byte[] data, CancellationToken ct = default)
+        public async Task WriteBytesAsync(ParsedAddress address, byte[] data, CancellationToken ct = default)
         {
             await _semaphore.WaitAsync(ct);
             try
             {
-                _logger.LogTrace("写入: {Address} ({Bytes} bytes)", address, data.Length);
+                _logger.LogTrace("写入: {Address} ({Bytes} bytes)", address.Original, data.Length);
 
-                var (_, dbNum, offset) = ParseWriteAddress(address);
+                var dbNum = ParseDbNumber(address.Area);
 
-                await _plc.WriteBytesAsync(DataType.DataBlock, dbNum, offset, data);
+                await _plc.WriteBytesAsync(DataType.DataBlock, dbNum, address.ByteOffset, data);
             }
             finally
             {
@@ -81,27 +82,17 @@ namespace Ddon.VitrinPLC.Clients
             }
         }
 
-        private static (byte areaCode, int dbNumber) ParseArea(string area)
-        {
-            area = area.ToUpperInvariant();
-            if (area.StartsWith("DB"))
-                return (0x84, int.Parse(area[2..]));
-            return area switch
-            {
-                "M" => (0x83, 0),
-                "I" => (0x81, 0),
-                "Q" => (0x82, 0),
-                "T" => (0x1D, 0),
-                "C" => (0x1C, 0),
-                _ => throw new NotSupportedException($"不支持的 Siemens 区域: {area}")
-            };
-        }
+        public Task WriteBytesAsync(string address, byte[] data, CancellationToken ct = default) =>
+            WriteBytesAsync(Parser.Parse(address, PlcDataType.Byte), data, ct);
 
-        private (byte areaCode, int dbNum, int offset) ParseWriteAddress(string address)
+        private static int ParseDbNumber(string area)
         {
-            var addr = Parser.Parse(address, PlcDataType.Byte);
-            var (code, db) = ParseArea(addr.Area);
-            return (code, db, addr.ByteOffset);
+            area = area.Trim().ToUpperInvariant();
+            if (area.StartsWith("DB") && int.TryParse(area[2..], out var db) && db > 0)
+                return db;
+
+            throw new NotSupportedException(
+                $"当前仅支持西门子 DB 块，无法识别的区域: '{area}'（M/I/Q/T/C 已移除）。");
         }
 
         public void Dispose()

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
@@ -9,7 +9,6 @@ namespace Ddon.VitrinPLC
 {
     public sealed class PlcMemoryMirror : IPlcMemoryMirror
     {
-        private readonly IPlcAddressParser _parser;
         private readonly ConcurrentDictionary<string, MemoryRegion> _regions = new();
         private long _version;
 
@@ -17,10 +16,9 @@ namespace Ddon.VitrinPLC
         public DateTime LastUpdateTime { get; private set; } = DateTime.MinValue;
         public EndianFormat Endian { get; }
 
-        public PlcMemoryMirror(EndianFormat endian, IPlcAddressParser parser)
+        public PlcMemoryMirror(EndianFormat endian)
         {
             Endian = endian;
-            _parser = parser;
         }
 
         public void RegisterRegion(string regionKey, string area)
@@ -48,11 +46,10 @@ namespace Ddon.VitrinPLC
             return r.Data;
         }
 
-        public T Read<T>(TagDefinition tag)
+        public T Read<T>(CompiledTag tag)
         {
-            var addr = _parser.Parse(tag.Address, tag.Type);
-            var data = GetRegion(addr.RegionKey);
-            return PlcCodec.Read<T>(data, addr, tag.StringLength, Endian);
+            var data = GetRegion(tag.RegionKey);
+            return PlcCodec.Read<T>(data, tag.Address, tag.StringLength, Endian);
         }
 
         public IReadOnlyDictionary<string, MemoryRegionInfo> GetRegionInfo()
@@ -64,6 +61,7 @@ namespace Ddon.VitrinPLC
                 {
                     RegionKey = kvp.Value.RegionKey,
                     Area = kvp.Value.Area,
+                    StartOffset = kvp.Value.StartOffset,
                     Length = kvp.Value.Length
                 };
             }

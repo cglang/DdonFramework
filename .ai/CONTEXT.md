@@ -63,6 +63,46 @@
   - 修复 `PlcHub.AddPlcAsync` 连接失败时回滚注册
   - 构建成功（0 警告 0 错误），测试项目运行验证通过
 
+- **重写 Ddon.VitrinPLC 工作原理文档**: 按当前源码全量重写 `.ai/doc/DDON_VITRINPLC.md`
+  - 补齐 `BufferSlice.Offset` 语义、扫描窗口(minOff/maxOff)算法、启动/装配链路
+  - 记录两套三菱实现（`Clients/MitsubishiClient` vs `Clients/Mitsubishi/McProtocolClient`）
+  - 新增实测缺陷清单：OmronClient `WrapFins` 数组越界（不可用）、MC 位写入点数为 0、
+    Siemens 强制走 DB 区、无重连、Bool 写入 RMW 丢更新、通知在锁内回调、奇偏移错位等
+
+- **Ddon.VitrinPLC P1/P2 重构：职责下沉**（2026-08）
+  - **P1 编译期解析**：新增 `Models/CompiledTag.cs`；`TagRegistry(IPlcAddressParser)` 在 `Register` 时 parse 一次；
+    `PlcMemoryMirror` / `PlcSyncEngine` / `PlcSession` **全部去掉了 `IPlcAddressParser` 依赖**，热路径零解析
+  - **P2 读取规划下沉**：新增 `Abstractions/IPlcReadPlanner.cs`（`PlcRegionPlan` / `PlcReadBlock`）+ `BlockReadPlanner`；
+    `IPlcClient` 新增 `Planner`（DIM）与 `WriteBytesAsync(ParsedAddress,...)`（DIM）；4 个内置 Client 各自给 Planner：
+    Siemens(200B 拆块)、Mitsubishi/MC(align 2, 900 字)、Omron(align 2)
+  - `ScanOnceAsync` 重写为“执行计划 + 分块拼接 + 每区域一次 ApplySnapshot + CompiledTag 差分”；
+    计划缓存由 `TagRegistered/TagUnregistered` 失效（消除每周期 GetAll/分组字典分配）
+  - 顺带修复：MC 协议奇偏移错位（planner align 2）、`MemoryRegionInfo.StartOffset` 但有值、写路径不再二次 parse
+  - 忠实性验证：临时工程用 fake `IPlcClient` 驱动真实引擎，21 项断言全通（planner 对齐/拆块、分块拼接、差分、
+    Version 递增、动态 AddTag 计划重建、Bool 写 读-改-写、镜像不变）
+  - 库构建 0 警告 0 错误；VitrinRuntime 仅用公共 API，签名均兼容
+  - 遗留（优先）：`PlcCodec` 浮点/整数字节序语义不一致（`Int32 ABCD`=大端，`Float ABCD`=原样小端，
+    Siemens REAL 需 DCBA 才对）；Omron `WrapFins` 越界、MC 位写入点数为 0、Siemens 非 DB 区
+
+- **Ddon.VitrinPLC 西门子收窄为仅 DB 块**（2026-08）
+  - `SiemensAddressParser` 删除 M 区正则，只保留 `DB<n>.DB[DWBX]<off>[.<bit>]`；新增校验：`DB 块号 > 0`、
+    `位号 0~7`、`DBX` 必须带位号；非 DB 地址抛 `NotSupportedException` 并在消息里说明“M/I/Q/T/C 区域已移除”
+  - `SiemensClient.ParseArea` → `ParseDbNumber`（仅接受 `DB<n>`，读写固定 `DataType.DataBlock`），
+    彻底消除“区域码被丢弃导致 M 区落到 DB0”的歧义
+  - 验证：12 个非 DB 地址全部拒绝、DB 地址/非法 DB 地址边界用例全通过（46 项断言 ALL PASS）；库 0 警告 0 错误
+  - 已同步 `.ai/doc/DDON_VITRINPLC.md` §10/§15#3 与 `src/Ddon.VitrinPLC/Readme.md` 地址表
+  - 注意：`test/Test.UniPLC` 是引用已不存在的 `Ddon.UniPLC` 命名空间的孤儿项目（未入 sln），其中有 M/I/Q 断言，未动
+
+- **新增西门子专项分析文档**：`.ai/doc/DDON_VITRINPLC_SIEMENS.md`（2026-08）
+  - 通读西门子全链路（Parser→Client→Planner→Engine→Codec）并反射验证 S7.Net 0.20.0 API 与默认值
+  - 13 项问题分级：A1 浮点字节序与整型不一致（实测 3F A0 00 00 用 ABCD 读出 5.7485E-41）、
+    A2 S7 STRING 2 字节头未处理、A3 一个 DB 失败拖垮整轮扫描、A4 位写 RMW 丢更新、
+    B1 无重连、B2 S7.Net 默认超时 10s 未配置、B3 连接不可取消、B4 无区域健康状态、
+    C1 固定 200B 块 vs MaxPDUSize(默认240/可协商960)、C2 未用 ReadMultipleVars、C3 写无分块、
+    C4 稀疏窗口跨度过大、C5 多 PLC 同相位、D1~D5 配置/契约（含“优化的块访问”DB 必须关闭）
+  - 附 R1/R2/R3 整改路线（文件清单+验证方式+工作量）、S7.Net API 速查表、现场接入检查单
+  - `ai.md` 索引与 `DDON_VITRINPLC.md` §11 已加交叉引用
+
 ### Ddon.Serial 关键设计决策
 1. Pipeline 使用 Ddon.Pipeline（设计文档明确要求）
 2. 每个 Endpoint 完全独立（Worker/Pipeline/Dispatcher/Protocol/Handler）
@@ -75,7 +115,7 @@
 
 ### 已知问题/待办
 - Ddon.OpenProtocol 已重构完成（0 警告 0 错误），无待办
-- Ddon.VitrinPLC 架构审查问题 #1、#2、#3 已修复，剩余 3 项待处理
+- Ddon.VitrinPLC 架构审查问题 #1、#2、#3 已修复；当前遗留缺陷见 `.ai/doc/DDON_VITRINPLC.md` §15（Omron 不可用、MC 位写入、Siemens 非 DB 区、无重连等）
 
 ## 代码库约定速查
 | 约定 | 说明 |

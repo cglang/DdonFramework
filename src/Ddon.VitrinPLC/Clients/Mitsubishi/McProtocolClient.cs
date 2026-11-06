@@ -17,6 +17,7 @@ public sealed class McProtocolClient : IPlcClient
 
     public bool IsConnected => _protocol.Connected;
     public IPlcAddressParser Parser { get; } = new MitsubishiAddressParser();
+    public IPlcReadPlanner Planner { get; } = new BlockReadPlanner(align: 2, maxBlockLength: MaxWords * 2);
 
     public McProtocolClient(string name, string host, int port, McProtocolFrame frame)
     {
@@ -67,16 +68,18 @@ public sealed class McProtocolClient : IPlcClient
         return result;
     }
 
-    public async Task WriteBytesAsync(string address, byte[] data, CancellationToken ct = default)
+    public async Task WriteBytesAsync(ParsedAddress address, byte[] data, CancellationToken ct = default)
     {
-        var addr = Parser.Parse(address, PlcDataType.Int16);
-        var deviceType = McProtocolBase.GetDeviceType(addr.Area);
+        var deviceType = McProtocolBase.GetDeviceType(address.Area);
 
         var devicePoints = data.Length / 2;
-        var deviceAddress = addr.ByteOffset / 2;
+        var deviceAddress = address.ByteOffset / 2;
 
         await _protocol.WriteDeviceBlock(deviceType, deviceAddress, devicePoints, data);
     }
+
+    public Task WriteBytesAsync(string address, byte[] data, CancellationToken ct = default) =>
+        WriteBytesAsync(Parser.Parse(address, PlcDataType.Int16), data, ct);
 
     public void Dispose()
     {

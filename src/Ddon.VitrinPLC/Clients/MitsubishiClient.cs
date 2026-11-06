@@ -24,6 +24,7 @@ namespace Ddon.VitrinPLC.Clients
         public string Name => _options.Name;
         public bool IsConnected => _tcp?.Connected ?? false;
         public IPlcAddressParser Parser { get; } = new MitsubishiAddressParser();
+        public IPlcReadPlanner Planner { get; } = new BlockReadPlanner(align: 2, maxBlockLength: 1800);
 
         public MitsubishiClient(MitsubishiOptions options, ILogger<MitsubishiClient> logger)
         {
@@ -61,19 +62,21 @@ namespace Ddon.VitrinPLC.Clients
             finally { _semaphore.Release(); }
         }
 
-        public async Task WriteBytesAsync(string address, byte[] data, CancellationToken ct = default)
+        public async Task WriteBytesAsync(ParsedAddress address, byte[] data, CancellationToken ct = default)
         {
             await _semaphore.WaitAsync(ct);
             try
             {
-                var addr = Parser.Parse(address, PlcDataType.Int16);
-                var request = Build3EWriteFrame(addr.Area, addr.ByteOffset / 2, data);
+                var request = Build3EWriteFrame(address.Area, address.ByteOffset / 2, data);
                 await _stream.WriteAsync(request, ct);
                 await _stream.FlushAsync(ct);
                 await ReceiveWriteAck(ct);
             }
             finally { _semaphore.Release(); }
         }
+
+        public Task WriteBytesAsync(string address, byte[] data, CancellationToken ct = default) =>
+            WriteBytesAsync(Parser.Parse(address, PlcDataType.Int16), data, ct);
 
         // ─────────────────────────────────────────────
         // MC 协议 3E 帧构造（二进制）
