@@ -50,6 +50,18 @@ namespace Ddon.VitrinPLC.TagEngine
             try
             {
                 var addr = tag.Address;
+
+                if (tag.Type == PlcDataType.Bool && _client is IPlcBitWriter bitWriter)
+                {
+                    var bitValue = Convert.ToBoolean(value);
+                    _logger.LogDebug("写位 PLC: {Tag}={Value} @ {Address}", tag.Name, bitValue, addr.Original);
+
+                    await bitWriter.WriteBitAsync(addr, bitValue, ct);
+
+                    _logger.LogInformation("写位成功: {Tag}={Value} (等待扫描确认)", tag.Name, bitValue);
+                    return WriteResult.Ok(tag.Name, value);
+                }
+
                 var bytes = PlcCodec.Encode(value, tag.Type, _endian, addr.ByteOffset, addr.BitIndex, tag.StringLength);
 
                 if (tag.Type == PlcDataType.Bool)

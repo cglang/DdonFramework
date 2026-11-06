@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
@@ -11,6 +12,8 @@ namespace Ddon.VitrinPLC.SyncEngine
 {
     public sealed class PlcSyncEngine : IPlcSyncEngine, IAsyncDisposable
     {
+        private const int FailureLogInterval = 50;
+
         private readonly IPlcClient _client;
         private readonly IPlcMemoryMirror _mirror;
         private readonly ITagRegistry _registry;
@@ -18,6 +21,7 @@ namespace Ddon.VitrinPLC.SyncEngine
         private readonly int _scanInterval;
         private readonly ILogger<PlcSyncEngine> _logger;
 
+        private readonly ConcurrentDictionary<string, RegionFault> _faults = new(StringComparer.OrdinalIgnoreCase);
         private IReadOnlyList<PlcRegionPlan> _plan;
         private CancellationTokenSource _cts;
         private Task _runTask;
@@ -92,11 +96,29 @@ namespace Ddon.VitrinPLC.SyncEngine
         {
             var sw = Stopwatch.StartNew();
             var changes = new List<TagChange>();
+            var failedRegions = new List<string>();
             var plan = GetPlan();
 
             foreach (var region in plan)
             {
-                var newData = await ReadRegionAsync(region, ct);
+                BufferSlice newData;
+                try
+                {
+                    newData = await ReadRegionAsync(region, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    failedRegions.Add(region.RegionKey);
+                    OnRegionFailed(region, ex);
+                    continue;
+                }
+
+                OnRegionSucceeded(region);
+
                 var oldData = _mirror.ApplySnapshot(region.RegionKey, newData);
 
                 foreach (var tag in region.Tags)
@@ -132,7 +154,8 @@ namespace Ddon.VitrinPLC.SyncEngine
                 Version = _mirror.Version,
                 CompletedAt = DateTime.UtcNow,
                 Elapsed = sw.Elapsed,
-                Changes = changes
+                Changes = changes,
+                FailedRegions = failedRegions
             });
         }
 
@@ -147,6 +170,37 @@ namespace Ddon.VitrinPLC.SyncEngine
         }
 
         private void OnTagsChanged(object sender, object e) => Volatile.Write(ref _plan, null);
+
+        private void OnRegionFailed(PlcRegionPlan region, Exception ex)
+        {
+            var fault = _faults.GetOrAdd(region.RegionKey, _ => new RegionFault());
+            var failures = fault.Fail();
+
+            if (failures == 1)
+            {
+                _logger.LogError(ex,
+                    "区域 {Region} 读取失败（{Tags} 个点位），本轮跳过，其它区域继续；后续每 {Interval} 次失败记录一次。",
+                    region.RegionKey, region.Tags.Count, FailureLogInterval);
+            }
+            else if (failures % FailureLogInterval == 0)
+            {
+                _logger.LogWarning(ex, "区域 {Region} 连续读取失败 {Count} 次。", region.RegionKey, failures);
+            }
+            else
+            {
+                _logger.LogDebug(ex, "区域 {Region} 读取失败（第 {Count} 次）。", region.RegionKey, failures);
+            }
+        }
+
+        private void OnRegionSucceeded(PlcRegionPlan region)
+        {
+            if (_faults.TryGetValue(region.RegionKey, out var fault) && fault.ConsecutiveFailures > 0)
+            {
+                _logger.LogInformation("区域 {Region} 读取已恢复（此前连续失败 {Count} 次）。",
+                    region.RegionKey, fault.ConsecutiveFailures);
+                fault.Reset();
+            }
+        }
 
         private async Task<BufferSlice> ReadRegionAsync(PlcRegionPlan region, CancellationToken ct)
         {
@@ -208,6 +262,17 @@ namespace Ddon.VitrinPLC.SyncEngine
             _registry.TagRegistered -= OnTagsChanged;
             _registry.TagUnregistered -= OnTagsChanged;
             await StopAsync();
+        }
+
+        private sealed class RegionFault
+        {
+            private int _consecutiveFailures;
+
+            public int ConsecutiveFailures => Volatile.Read(ref _consecutiveFailures);
+
+            public int Fail() => Interlocked.Increment(ref _consecutiveFailures);
+
+            public void Reset() => Interlocked.Exchange(ref _consecutiveFailures, 0);
         }
     }
 }

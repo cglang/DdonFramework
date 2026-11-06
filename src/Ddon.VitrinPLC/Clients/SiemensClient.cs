@@ -12,7 +12,7 @@ namespace Ddon.VitrinPLC.Clients
     /// <summary>
     /// 西门子 S7 协议客户端，基于 S7.Net 库实现。
     /// </summary>
-    public sealed class SiemensClient : IPlcClient
+    public sealed class SiemensClient : IPlcClient, IPlcBitWriter
     {
         private readonly SiemensOptions _options;
         private readonly ILogger<SiemensClient> _logger;
@@ -84,6 +84,23 @@ namespace Ddon.VitrinPLC.Clients
 
         public Task WriteBytesAsync(string address, byte[] data, CancellationToken ct = default) =>
             WriteBytesAsync(Parser.Parse(address, PlcDataType.Byte), data, ct);
+
+        public async Task WriteBitAsync(ParsedAddress address, bool value, CancellationToken ct = default)
+        {
+            await _semaphore.WaitAsync(ct);
+            try
+            {
+                _logger.LogTrace("写位: {Address} = {Value}", address.Original, value);
+
+                var dbNum = ParseDbNumber(address.Area);
+
+                await _plc.WriteBitAsync(DataType.DataBlock, dbNum, address.ByteOffset, address.BitIndex, value, ct);
+            }
+            finally
+            {
+                _semaphore.Release();
+            }
+        }
 
         private static int ParseDbNumber(string area)
         {

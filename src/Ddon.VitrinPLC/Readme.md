@@ -178,6 +178,10 @@ public interface IPlcClient : IDisposable
 | 欧姆龙 | `D100` / `W0` / `CIO0` | DM/W/CIO 区 |
 | Modbus | `400001` / `000001` | 保持寄存器/线圈 |
 
+> 字符串：`PlcDataType.String` 恒为 **ASCII 定长**。西门子 `STRING` 结构（2 字节头）、`WString`、UTF-8 等编码不在框架内处理 —— 需要时按 `Byte` 点位读写，或用 `session.Mirror.GetRegion(regionKey)` 取原始字节自行解码。
+> 字节序：`EndianFormat` 对**所有多字节类型语义统一**（`ABCD` 全大端、`DCBA` 全小端），按整型配对即可，浮点自动跟随。
+> Bool 写入：Client 若实现可选能力接口 `IPlcBitWriter`（如 `SiemensClient` 用 S7 原子位写）则按位下发；否则回退为按**整字节**下发（读镜像旧字节 → 只改目标位 → 写回 1 字节）。两种路径都请避免上位机与 PLC 同时写同一字节。
+>
 > 西门子当前**只支持 DB 块**，`M` / `I` / `Q` / `T` / `C` / `PI` 区域已移除，写入这些地址会在注册阶段直接抛 `NotSupportedException`。
 > 多 DB 块（`DB100` / `DB200` / `DB300` …）天然支持：每个 DB 独立成一个镜像区域，各发一次读取请求。
 
