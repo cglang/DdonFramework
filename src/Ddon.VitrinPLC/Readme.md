@@ -199,6 +199,13 @@ t=200ms  SyncEngine.ScanOnce()
          └→ ChangeNotifier → Subscribe 回调触发
 ```
 
+## 断线与超时
+
+- **自动重连**：链路断开（协议层实现可选接口 `IPlcFailureClassifier` 判定为 `Connection`）后进入重连状态机，退避 1s→2s→4s→8s→16s→30s（封顶），每轮最多尝试一次；`IPlcSyncEngine.IsLinkDown` 可查。
+- **配置错误不重连**：`WrongVarFormat` 等按 `Configuration` 分类，只隔离该区域，其它区域继续刷新。
+- **单轮预算**：`h.ScanTimeout = 1000`（毫秒，0=不限制）—— 超预算即跳过本轮剩余区域，避免一个 DB 卡死拖垮整轮。
+- **超时**：`SiemensOptions.ReadTimeout / WriteTimeout`（默认 2000ms）替代 S7.Net 的 10000ms 默认值；连接阶段支持 `CancellationToken`。
+
 ## 不适用场景
 
 > ⚠️ 此架构**不适合**以下场景，这些必须在 PLC 本地执行：

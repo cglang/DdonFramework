@@ -168,7 +168,22 @@ while (!ct.IsCancellationRequested)
 }
 ```
 
-即**固定周期（默认 200ms）**而非固定间隔：扫描耗时会从等待中扣除，保证节奏；单次异常只记日志、下周期继续（⚠️ 但没有重连动作，见 §12）。
+即**固定周期（默认 200ms）**而非固定间隔：扫描耗时会从等待中扣除，保证节奏。
+
+每轮开始先走**连接状态机**（`EnsureLinkAsync`）：链路正常才扫描；处于断线状态时按 1s→2s→4s→8s→16s→30s 指数退避重连（每轮最多尝试一次），退避期间直接跳过本轮。
+链路断开（读到 Connection 类异常，或 `client.IsConnected == false`）时**立即中断本轮**并把未刷新区域计入 `FailedRegions`，不对后续区域做无谓等待。
+
+**单轮预算**：`PlcHostOptions.ScanTimeout`（ms，默认 0=不限制）超时后跳过本轮剩余区域，避免"一个 DB 卡住 → 后面所有 DB 陪等"。
+
+**失败分类**（可选能力 `IPlcFailureClassifier`）：
+
+| 分类 | 含义 | 引擎动作 |
+|---|---|---|
+| `Connection` | 掉线 / 拒绝连接 / 收发失败 | 进入重连流程（中断本轮） |
+| `Configuration` | 地址越界 / DB 不存在等 | 仅隔离该区域（A3），**不重连** |
+| `Unknown`（未实现分类器时的启发式） | — | `client.IsConnected == false` 视为 Connection，否则按区域错误 |
+
+`IPlcSyncEngine.IsLinkDown` 暴露给 UI 显示"重连中"。
 
 `ScanOnceAsync`（PlcSyncEngine.cs:100）细节 —— **引擎只做编排，不含任何寻址知识**：
 
@@ -241,18 +256,37 @@ ScanCompleted?.Invoke(this, new ScanCompletedEventArgs{...}); // ⑤ 周期事�
 | Bool | 1（按位访问同一字节） | UInt32 | 4 |
 | Byte | 1 | Float | 4 |
 | Int16 / UInt16 | 2 | Double | 8 |
-| Int32 | 4 | String | `StringLength`（≤0 则 256） |
+| Int32 | 4 | String | `StringLength`（≤0 则 256），**ASCII 定长** |
 
-`EndianFormat`（ABCD/BADC/CDAB/DCBA）表达**字节序 4 种排列**，`PlcCodec.ArrangeBytes`（PlcCodec.cs:144）用查表式交换实现：
+`EndianFormat`（ABCD/BADC/CDAB/DCBA）描述 **PLC 的存储顺序**，语义对**所有多字节类型统一**（这是 A1 修复的核心保证）：
 
-| 值 | 2 字节 | 4 字节 | 8 字节 | 典型设备 |
-|---|---|---|---|---|
-| `ABCD` (0) | 大端 | 大端 | 大端 | Siemens（默认） |
-| `BADC` (1) | 大端 | 字节内交换 | 每 2 字节交换 | — |
-| `CDAB` (2) | 小端 | 字交换 | 每 4 字节字交换 | Omron（`AddOmron` 预设） |
-| `DCBA` (3) | 小端 | 小端整体反转 | 整体反转 | Mitsubishi（`AddMitsubishi` 预设） |
+| 值 | 含义 | 2 字节 | 4 字节 | 8 字节 | 典型设备 |
+|---|---|---|---|---|---|
+| `ABCD` (0) | 大端（MSB first） | 大端 | 大端 | 大端 | **Siemens（全部类型）** |
+| `BADC` (1) | 字节交换 | 交换 | 相邻字节交换 | 相邻字节交换 | — |
+| `CDAB` (2) | 字交换 | 小端 | 相邻 16 位字交换 | 每 4 字节内字交换 | Omron（`AddOmron` 预设） |
+| `DCBA` (3) | 小端（LSB first） | 小端 | 小端 | 小端 | Mitsubishi（`AddMitsubishi` 预设） |
 
-> 注意 `Int16/UInt16` 只区分"大端(ABCD/BADC) vs 小端(CDAB/DCBA)"；`Int32/UInt32` 走独立 switch 全 4 种；`Float/Double` 走 `BitConverter` + 交换表。**String 恒为 ASCII、`TrimEnd('\0')`，不做字节序处理**。
+实现方式（`PlcCodec.cs`）：
+
+```csharp
+ReadFloat (4)  => BitConverter.Int32BitsToSingle(ReadInt32(...))   // 浮点复用整型字节序
+ReadDouble(8)  => BitConverter.Int64BitsToDouble(ReadInt64(...))
+EncodeFloat    => EncodeInt32(BitConverter.SingleToInt32Bits(v), endian)
+```
+
+> ✅ **A1 已修**：以前 `Float` 走 `BitConverter` + 交换表、`ABCD` 直接原样返回 → 在小端宿主上被当成小端，与 `Int32` 的"大端"语义**相反**（Siemens REAL 必错）。现在浮点/双精度完全复用整型路径，`ABCD` 对所有类型一律大端（已通过"全类型 × 4 字节序 往返一致"矩阵验证）。
+> ⚠️ **迁移提示**：以前"整型对、浮点错"是必然的（同一 `EndianFormat` 不可能同时正确）。修复后**只需按整型把 `Endian` 配对**：Siemens=`ABCD`、三菱=`DCBA`、Omron=`CDAB`，浮点自动跟随正确。
+
+字符串：**框架只提供 ASCII 定长语义（有意设计）**。
+
+| 类型 | 偏移/结构 | 读写行为 |
+|---|---|---|
+| `String` | 用户给的地址即首字符 | 裸 ASCII，`TrimEnd('\0')`；写按 `StringLength` 补 0 |
+
+> **不实现 `S7String`（刻意设计）**：S7 的 `STRING` 结构（2 字节 MaxLen/ActLen 头）以及其他编码（UTF-8 / `WString` / BCD 等）不在框架内处理。
+> 需要时由业务层自行处理：声明 `Byte` 点位逐字节读写，或通过 `session.Mirror.GetRegion(regionKey)` 取原始字节自行解码。
+> 理由：编码/结构属于**应用协议层**，塞进核心编解码会让 `PlcCodec` 变成"品牌格式转换器"，与"字节镜像 + 类型视图"的定位冲突。
 
 品牌默认字节序由 `VitrinPlcBuilder` 预设，可被 `h => h.Endian = ...` 覆盖（VitrinPlcBuilder.cs:46/61/76）。`AddClient`/`AddClientFactory` 默认 `ABCD`。
 
@@ -290,7 +324,22 @@ PlcSession.SetAsync<T>(name, value)          // TagEngine/PlcSession.cs:48
 三个关键设计：
 
 1. **写不写镜像**（原则 3）：写完镜像不变，UI 在下一周期才会看到新值。换来的是"镜像永远等于 PLC 的一次真实快照"，不会出现"本地以为写成功其实 PLC 没接受"的假象（`NeedConfirmByScan = true` 就是在提示这一点）。
-2. **Bool 写必须读-改-写**（PlcSession.cs:60-61）：因为协议层 `WriteBytesAsync` 只能按字节写，若不 RMW 会把同字节其他 bit 清零 —— 这一条对应 git 提交 *"修复DB块按位写入值其他位被清空问题"*。⚠️ 注意 RMW 的"旧字节"取自镜像，因此**同一字节上两个 bit 在 200ms 内先后写入，后一次会覆盖前一次**（典型的 lost-update 窗口）。
+2. **Bool 写：Client 支持位写则原子写，否则回退整字节 RMW**（`PlcSession.SetAsync`）：
+   ```csharp
+   if (tag.Type == PlcDataType.Bool && _client is IPlcBitWriter bitWriter)
+       await bitWriter.WriteBitAsync(addr, value, ct);          // ★ PLC 侧保证原子性
+   else
+   {
+       var bytes = PlcCodec.Encode(value, tag.Type, _endian, addr.ByteOffset, addr.BitIndex, tag.StringLength);
+       bytes[0] = SetBit(mirror.GetRegion(addr.RegionKey).ReadByte(addr.ByteOffset), addr.BitIndex, value);
+       await _client.WriteBytesAsync(addr, bytes, ct);          // 整字节下发（1 字节）
+   }
+   ```
+   - **`IPlcBitWriter` 是可选能力接口**：`IPlcClient` 的写契约保持"按字节写"不变，支持按位写的协议（当前仅 `SiemensClient`，内部用 `S7.Net.WriteBitAsync`）自行实现即可，第三方 Client **零改动**继续走 RMW。
+   - 位写路径：镜像不被读取也不被修改，**同字节多 bit 连续写不再互相覆盖**，也不会抹掉 PLC 侧对该字节其它位的修改。
+   - RMW 回退路径的已知代价（接受）：同一字节上两个 bit 在一个扫描周期内先后写，后一次会用更旧的镜像字节覆盖前一次 → 靠"上位机与 PLC 不共写同一字节"的约定规避（详见 `DDON_VITRINPLC_SIEMENS.md` §10.7 F 方案）。
+   > 备选方案"写前现读 PLC 真值"已评估并否决（每次写多 1 次往返、新增"写依赖读成功"失败模式），见 `DDON_VITRINPLC_SIEMENS.md` §10。
+
 3. **写路径不再二次解析**：`IPlcClient` 新增 `WriteBytesAsync(ParsedAddress, byte[])` 重载，`PlcSession` 直接传编译好的 `CompiledTag.Address`。旧的 `WriteBytesAsync(string, byte[])` 保留为兼容入口（内部 `Parser.Parse` 后转调，Parser 仍在 Client 边界内）；接口用默认实现（DIM）把 `ParsedAddress → string` 兜底，因此外部自定义 Client **不必改**也能继续编译运行。
 
 ⚠️ `WriteCommandService`（SyncEngine/WriteCommandService.cs）实现了同样的写逻辑，但**未被任何代码调用，也未注册 DI**，属于死代码（保留作 `IWriteCommandService` 扩展点）。
@@ -312,7 +361,11 @@ object _listLock;                                                      // 保护
 ⚠️ `NotifyChanges` **在持有 `_listLock` 的情况下同步调用用户回调**（ChangeNotifier.cs:74-84）。回调慢 → 直接拖慢扫描周期；回调里若有阻塞 IO 会连锁影响其他 PLC 之外的同实例行为。VitrinRuntime 的规避方式：回调里只 `Task.Run` 投递到 EventBus（TagSubscriptionManager.cs）。
 ⚠️ 无"批次边界"：每次 `NotifyChanges` 内部逐 Tag 触发，订阅者无法感知"这一轮扫描一共变了哪些"；需要整批语义请用 `IPlcSyncEngine.ScanCompleted` 事件（`ScanCompletedEventArgs.Changes`）。
 
-`IPlcSyncEngine.ScanCompleted` 每周期都触发（无论有没有变化），带 `Version` / `Elapsed` / `Changes`，适合做健康监控与批量入库。
+`IPlcSyncEngine.ScanCompleted` 每周期都触发（无论有没有变化），带 `Version` / `Elapsed` / `Changes` / **`FailedRegions`**，适合做健康监控与批量入库。
+
+✅ **A3 已修（区域级故障隔离）**：`ScanOnceAsync` 对**每个区域**单独 `try/catch`（`OperationCanceledException` 照旧上抛），
+某个 DB 读取失败时：① 该区域本轮跳过（保留旧快照）② 其余区域继续刷新 ③ `FailedRegions` 上报 ④ 日志首次 `Error`、之后每 50 次一条 `Warning`、恢复时打 `Information`。
+以前一个 DB 出错会中断整轮扫描，后面的 DB 全部不刷新、`ScanCompleted` 也不触发。
 
 ---
 
@@ -525,10 +578,13 @@ App.axaml.cs:50       services.AddHostedService<AutoConnectHostedService>();   /
 | 1 | `OmronClient.WrapFins` 数组长度不足，必然抛异常 | `Clients/OmronClient.cs:157-169` | 欧姆龙完全不可用 |
 | 2 | 位软元件写入点数为 0（Bool 只编码 1 字节，`1/2 = 0`） | `Clients/Mitsubishi/McProtocolClient.cs:75-76` | 三菱写 M/X/Y 等位无效 |
 | 3 | ~~Siemens M/I/Q 区落到 DB0~~ | ✅ 已按需求收窄：**只支持 DB 块**，M/I/Q/T/C 在解析阶段明确报错 | — |
-| 4 | 无重连机制：连接断开只记日志，永不重连 | `SyncEngine/PlcSyncEngine.cs:79-85` | 需 Remove+Add 或重启进程才能恢复 |
+| ~~4~~ | ~~无重连机制~~ | ✅ B1 已修：`IPlcFailureClassifier` + 连接状态机（指数退避、`IsLinkDown`） | — |
 | 5 | `StartAllAsync` 串行，一台失败导致宿主启动失败 | `PlcHub.cs:69-73` | 多 PLC 场景隐患 |
-| 6 | Bool 写入的读-改-写基于镜像旧字节 | `TagEngine/PlcSession.cs:60-61` | 同字节多 bit 快速写入会丢失更新 |
+| ~~6~~ | ~~Bool 写入 RMW 丢更新~~ | ✅ A4 已修：`IPlcBitWriter` 可选能力，`SiemensClient` 走 `S7.Net.WriteBitAsync`；未实现者回退 RMW | — |
 | 7 | 通知回调在 `_listLock` 内同步执行 | `TagEngine/ChangeNotifier.cs:74` | 慢回调拖慢扫描周期 |
+
+> 超时与扫描预算（B2/B3）的协议侧落地见 `DDON_VITRINPLC_SIEMENS.md` §3：`SiemensOptions.ReadTimeout/WriteTimeout`（默认 2000ms，替代 S7.Net 的 10000ms）、`_plc.OpenAsync(ct)` 可取消、`PlcHostOptions.ScanTimeout` 单轮预算。
+> 区域健康状态（`PlcRegionState`）经评估**不作为问题**，用 `ScanCompleted.FailedRegions` + 日志 + `IsLinkDown` 覆盖。
 | ~~8~~ | ~~每周期重建 List/Dictionary~~ | ✅ P2 已修：计划缓存 + 事件失效 | — |
 | ~~9~~ | ~~每次 `Get<T>` 重新解析地址~~ | ✅ P1 已修：`CompiledTag` | — |
 | 10 | 三菱两套实现并存（`MitsubishiClient` vs `McProtocolClient`），行为不一致 | `Clients/` 下 | 维护成本、踩坑风险 |
@@ -537,7 +593,8 @@ App.axaml.cs:50       services.AddHostedService<AutoConnectHostedService>();   /
 | 13 | `WriteCommandService` / `IWriteCommandService` 死代码 | `SyncEngine/WriteCommandService.cs` | 误导，写逻辑其实在 `PlcSession` |
 | 14 | `Get<T>` 的类型必须与 Tag 的 `PlcDataType` 一致（`Convert.ChangeType` 陷阱） | `PlcCodec.cs:25` | `Get<short>` 读 UInt16 抛异常 |
 | 15 | 新增协议需改 `VitrinPlcBuilder`（无插件式注册） | `VitrinPlcBuilder.cs` | 扩展要动框架代码 |
-| 16 | **`PlcCodec` 浮点/整数字节序语义不一致**：`Int32` 的 `ABCD` = 大端，`Float` 的 `ABCD` = 原样（宿主机小端）→ 同一 `EndianFormat` 下两者相反；读 Siemens(ABCD) 的 REAL 会得到 `5.7e-41` 之类的乱值，须用 `DCBA` 才正确 | `PlcCodec.cs:144`（`ArrangeBytes`）、`ReadFloat/EncodeFloat` | 浮点数据静默错值，P1/P2 未涉及，**建议尽快单独修** |
+| ~~16~~ | ~~`PlcCodec` 浮点/整数字节序语义不一致~~ | ✅ A1 已修：`Float/Double` 复用 `Int32/Int64` 字节序路径，`ABCD` 对所有类型统一为大端 | 迁移：按整型把 `Endian` 配对即可（Siemens=ABCD） |
+| 17 | 仅支持 ASCII 字符串（**有意设计**）：S7 `STRING` 头、UTF-8/`WString`/BCD 不处理 | `PlcCodec` | 需要时按 `Byte` 点位或 `Mirror.GetRegion()` 取原始字节自行解码 |
 
 ---
 

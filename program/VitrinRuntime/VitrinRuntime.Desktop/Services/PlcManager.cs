@@ -288,7 +288,9 @@ public sealed class PlcManager
                 Port = port,
                 Rack = int.Parse(opts.GetValueOrDefault("rack", "0")),
                 Slot = int.Parse(opts.GetValueOrDefault("slot", "1")),
-                CpuType = (CpuType)int.Parse(opts.GetValueOrDefault("cpuType", "40"))
+                CpuType = (CpuType)int.Parse(opts.GetValueOrDefault("cpuType", "40")),
+                ReadTimeout = int.Parse(opts.GetValueOrDefault("readTimeout", "2000")),
+                WriteTimeout = int.Parse(opts.GetValueOrDefault("writeTimeout", "2000"))
             }, loggerFactory.CreateLogger<SiemensClient>())
         };
     }

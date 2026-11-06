@@ -28,7 +28,7 @@ namespace Ddon.VitrinPLC
 
             var notifier = new ChangeNotifier();
 
-            var engine = ActivatorUtilities.CreateInstance<PlcSyncEngine>(sp, client, mirror, registry, notifier, options.ScanInterval);
+            var engine = ActivatorUtilities.CreateInstance<PlcSyncEngine>(sp, client, mirror, registry, notifier, options.ScanInterval, options.ScanTimeout);
 
             var session = ActivatorUtilities.CreateInstance<PlcSession>(sp, registry, mirror, notifier, client, options.Endian);
 

@@ -1,4 +1,6 @@
 ﻿using System;
+using System.IO;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -12,7 +14,7 @@ namespace Ddon.VitrinPLC.Clients
     /// <summary>
     /// 西门子 S7 协议客户端，基于 S7.Net 库实现。
     /// </summary>
-    public sealed class SiemensClient : IPlcClient, IPlcBitWriter
+    public sealed class SiemensClient : IPlcClient, IPlcBitWriter, IPlcFailureClassifier
     {
         private readonly SiemensOptions _options;
         private readonly ILogger<SiemensClient> _logger;
@@ -33,12 +35,17 @@ namespace Ddon.VitrinPLC.Clients
 
         public async Task ConnectAsync(CancellationToken ct = default)
         {
-            _plc = new S7.Net.Plc(_options.CpuType, _options.Ip, _options.Port, (short)_options.Rack, (short)_options.Slot);
+            _plc = new S7.Net.Plc(_options.CpuType, _options.Ip, _options.Port, (short)_options.Rack, (short)_options.Slot)
+            {
+                ReadTimeout = _options.ReadTimeout,
+                WriteTimeout = _options.WriteTimeout
+            };
 
             if (!_plc.IsConnected)
-                await _plc.OpenAsync();
+                await _plc.OpenAsync(ct);
 
-            _logger.LogInformation("西门子 PLC 已连接。");
+            _logger.LogInformation("西门子 PLC 已连接（读超时 {ReadTimeout}ms / 写超时 {WriteTimeout}ms）。",
+                _options.ReadTimeout, _options.WriteTimeout);
         }
 
         public async Task DisconnectAsync(CancellationToken ct = default)
@@ -102,6 +109,16 @@ namespace Ddon.VitrinPLC.Clients
             }
         }
 
+        public PlcFailureKind Classify(Exception exception) => exception switch
+        {
+            S7.Net.PlcException { ErrorCode: S7.Net.ErrorCode.ConnectionError or S7.Net.ErrorCode.IPAddressNotAvailable
+                or S7.Net.ErrorCode.SendData or S7.Net.ErrorCode.ReadData or S7.Net.ErrorCode.WriteData }
+                => PlcFailureKind.Connection,
+            S7.Net.PlcException => PlcFailureKind.Configuration,
+            IOException or SocketException or TimeoutException or ObjectDisposedException => PlcFailureKind.Connection,
+            _ => PlcFailureKind.Unknown
+        };
+
         private static int ParseDbNumber(string area)
         {
             area = area.Trim().ToUpperInvariant();
@@ -127,5 +144,11 @@ namespace Ddon.VitrinPLC.Clients
         public int Rack { get; set; } = 0;
         public int Slot { get; set; } = 1;
         public CpuType CpuType { get; set; } = CpuType.S71500;
+
+        /// <summary>读超时（毫秒）。S7.Net 默认 10000ms 过长，掉线时会长时间阻塞扫描。</summary>
+        public int ReadTimeout { get; set; } = 2000;
+
+        /// <summary>写超时（毫秒）。</summary>
+        public int WriteTimeout { get; set; } = 2000;
     }
 }

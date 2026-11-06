@@ -13,12 +13,16 @@ namespace Ddon.VitrinPLC.SyncEngine
     public sealed class PlcSyncEngine : IPlcSyncEngine, IAsyncDisposable
     {
         private const int FailureLogInterval = 50;
+        private static readonly TimeSpan MinReconnectDelay = TimeSpan.FromSeconds(1);
+        private static readonly TimeSpan MaxReconnectDelay = TimeSpan.FromSeconds(30);
 
         private readonly IPlcClient _client;
         private readonly IPlcMemoryMirror _mirror;
         private readonly ITagRegistry _registry;
         private readonly IChangeNotifier _notifier;
+        private readonly IPlcFailureClassifier _classifier;
         private readonly int _scanInterval;
+        private readonly int _scanTimeout;
         private readonly ILogger<PlcSyncEngine> _logger;
 
         private readonly ConcurrentDictionary<string, RegionFault> _faults = new(StringComparer.OrdinalIgnoreCase);
@@ -26,7 +30,13 @@ namespace Ddon.VitrinPLC.SyncEngine
         private CancellationTokenSource _cts;
         private Task _runTask;
 
+        private bool _linkDown;
+        private bool _hasConnectedOnce;
+        private int _reconnectAttempts;
+        private DateTime _nextReconnectUtc = DateTime.MinValue;
+
         public bool IsRunning => _runTask is { IsCompleted: false };
+        public bool IsLinkDown => Volatile.Read(ref _linkDown);
         public event EventHandler<ScanCompletedEventArgs> ScanCompleted;
 
         public PlcSyncEngine(
@@ -35,13 +45,16 @@ namespace Ddon.VitrinPLC.SyncEngine
             ITagRegistry registry,
             IChangeNotifier notifier,
             int scanInterval,
+            int scanTimeout,
             ILogger<PlcSyncEngine> logger)
         {
             _client = client;
             _mirror = mirror;
             _registry = registry;
             _notifier = notifier;
+            _classifier = client as IPlcFailureClassifier;
             _scanInterval = scanInterval;
+            _scanTimeout = scanTimeout;
             _logger = logger;
 
             _registry.TagRegistered += OnTagsChanged;
@@ -53,7 +66,9 @@ namespace Ddon.VitrinPLC.SyncEngine
             if (IsRunning) return;
 
             await _client.ConnectAsync(ct);
-            _logger.LogInformation("PLC 已连接，启动同步引擎（周期 {Interval}ms）", _scanInterval);
+            _hasConnectedOnce = true;
+            _linkDown = false;
+            _logger.LogInformation("PLC 已连接，启动同步引擎（周期 {Interval}ms）。", _scanInterval);
 
             _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             _runTask = RunLoopAsync(_cts.Token);
@@ -77,7 +92,8 @@ namespace Ddon.VitrinPLC.SyncEngine
                 var sw = Stopwatch.StartNew();
                 try
                 {
-                    await ScanOnceAsync(ct);
+                    if (await EnsureLinkAsync(ct))
+                        await ScanOnceAsync(ct);
                 }
                 catch (OperationCanceledException) { break; }
                 catch (Exception ex)
@@ -85,11 +101,64 @@ namespace Ddon.VitrinPLC.SyncEngine
                     _logger.LogWarning(ex, "扫描异常，下个周期重试。");
                 }
 
-                var elapsed = sw.Elapsed;
-                var delay = TimeSpan.FromMilliseconds(_scanInterval) - elapsed;
+                var delay = TimeSpan.FromMilliseconds(_scanInterval) - sw.Elapsed;
                 if (delay > TimeSpan.Zero)
                     await Task.Delay(delay, ct);
             }
+        }
+
+        private async Task<bool> EnsureLinkAsync(CancellationToken ct)
+        {
+            if (!_linkDown && _hasConnectedOnce && !_client.IsConnected)
+                OnLinkFailure(null);
+
+            if (!_linkDown) return true;
+            if (DateTime.UtcNow < _nextReconnectUtc) return false;
+
+            var attempt = ++_reconnectAttempts;
+            try
+            {
+                try { await _client.DisconnectAsync(ct); }
+                catch (Exception ex) { _logger.LogDebug(ex, "重连前断开旧连接失败（忽略）。"); }
+
+                await _client.ConnectAsync(ct);
+
+                _linkDown = false;
+                _reconnectAttempts = 0;
+                _nextReconnectUtc = DateTime.MinValue;
+                _faults.Clear();
+                _logger.LogInformation("PLC 重连成功（第 {Attempt} 次尝试）。", attempt);
+                return true;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                _nextReconnectUtc = DateTime.UtcNow + NextReconnectDelay(attempt);
+                _logger.LogWarning(ex, "PLC 重连失败（第 {Attempt} 次），{Delay:F0}s 后重试。",
+                    attempt, NextReconnectDelay(attempt).TotalSeconds);
+                return false;
+            }
+        }
+
+        private void OnLinkFailure(Exception exception)
+        {
+            if (_linkDown) return;
+
+            _linkDown = true;
+            _reconnectAttempts = 0;
+            _nextReconnectUtc = DateTime.UtcNow + MinReconnectDelay;
+
+            if (exception is null)
+                _logger.LogWarning("检测到 PLC 连接已断开，进入重连流程（最小间隔 {Delay:F0}s）。", MinReconnectDelay.TotalSeconds);
+            else
+                _logger.LogError(exception, "PLC 连接异常，进入重连流程（最小间隔 {Delay:F0}s）。", MinReconnectDelay.TotalSeconds);
+        }
+
+        private static TimeSpan NextReconnectDelay(int attempt)
+        {
+            var factor = Math.Min(attempt - 1, 10);
+            var ticks = Math.Min(MaxReconnectDelay.Ticks, MinReconnectDelay.Ticks * (1L << factor));
+            return TimeSpan.FromTicks(ticks);
         }
 
         public async Task ScanOnceAsync(CancellationToken ct = default)
@@ -99,20 +168,44 @@ namespace Ddon.VitrinPLC.SyncEngine
             var failedRegions = new List<string>();
             var plan = GetPlan();
 
-            foreach (var region in plan)
+            using var budget = _scanTimeout > 0
+                ? CancellationTokenSource.CreateLinkedTokenSource(ct)
+                : null;
+            budget?.CancelAfter(_scanTimeout);
+            var token = budget?.Token ?? ct;
+
+            for (var i = 0; i < plan.Count; i++)
             {
+                var region = plan[i];
                 BufferSlice newData;
+
                 try
                 {
-                    newData = await ReadRegionAsync(region, ct);
+                    newData = await ReadRegionAsync(region, token);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (OperationCanceledException)
                 {
-                    throw;
+                    failedRegions.Add(region.RegionKey);
+                    _logger.LogWarning("单轮扫描预算 {Budget}ms 用尽，跳过剩余 {Count} 个区域（自 {Region} 起）。",
+                        _scanTimeout, plan.Count - i, region.RegionKey);
+                    AddRemainingRegions(plan, i + 1, failedRegions);
+                    break;
                 }
                 catch (Exception ex)
                 {
                     failedRegions.Add(region.RegionKey);
+
+                    if (Classify(ex) == PlcFailureKind.Connection)
+                    {
+                        OnLinkFailure(ex);
+                        AddRemainingRegions(plan, i + 1, failedRegions);
+                        break;
+                    }
+
                     OnRegionFailed(region, ex);
                     continue;
                 }
@@ -158,6 +251,16 @@ namespace Ddon.VitrinPLC.SyncEngine
                 FailedRegions = failedRegions
             });
         }
+
+        private static void AddRemainingRegions(IReadOnlyList<PlcRegionPlan> plan, int from, List<string> failedRegions)
+        {
+            for (var j = from; j < plan.Count; j++)
+                failedRegions.Add(plan[j].RegionKey);
+        }
+
+        private PlcFailureKind Classify(Exception exception) =>
+            _classifier?.Classify(exception)
+            ?? (_client.IsConnected ? PlcFailureKind.Configuration : PlcFailureKind.Connection);
 
         private IReadOnlyList<PlcRegionPlan> GetPlan()
         {

@@ -103,6 +103,26 @@
   - 附 R1/R2/R3 整改路线（文件清单+验证方式+工作量）、S7.Net API 速查表、现场接入检查单
   - `ai.md` 索引与 `DDON_VITRINPLC.md` §11 已加交叉引用
 
+- **修复 Ddon.VitrinPLC 西门子 A 类缺陷（A1/A3）**（2026-08，31 项断言 ALL PASS，库 0 警告 0 错误）
+  - A1 字节序：`PlcCodec` 浮点/双精度改为复用整型路径（`Int32BitsToSingle`/`Int64BitsToDouble`），删除 `ArrangeBytes`，
+    新增 `ReadInt64/EncodeInt64`；`ABCD` 对全类型统一大端（**breaking**：只需按整型配对 Endian）
+  - A3 引擎区域级隔离：每区域 try/catch（取消异常仍上抛）+ 连续失败计数 + 日志降噪 + `ScanCompletedEventArgs.FailedRegions`
+  - A4 最终采用**可选能力接口 `IPlcBitWriter`（Client 按需实现）**：`IPlcClient` 写契约不变，
+    `SiemensClient` 实现 `WriteBitAsync`（S7.Net 原子位写），未实现的 Client 自动回退整字节 RMW
+  - 备选方案「写前现读 PLC 真值 + RMW 串行化」已评估**否决**（+1 次往返/写、写依赖读成功），分析留档于西门子文档 §10
+  - **A2（S7String）按设计不实施**：字符串恒为 ASCII，其它编码由业务按 Byte / `Mirror.GetRegion()` 取原始字节处理
+  - 文档：`DDON_VITRINPLC.md` §7（字节序表 + 字符串设计说明）、§8.2（Bool 写设计说明与规避约定）、§15 #6/#17；
+    `DDON_VITRINPLC_SIEMENS.md`（摘要状态列、A2/A4 改为设计决策小节、§9 修复记录拆成「已修复/按设计保留/迁移须知/待办」）
+
+- **修复 Ddon.VitrinPLC 西门子 B 组（B1/B2/B3），B4 判定为非问题**（2026-08，49 项断言 ALL PASS）
+  - B1：新增可选接口 `IPlcFailureClassifier`（`PlcFailureKind.Connection/Configuration/Unknown`），`SiemensClient` 按 `PlcException.ErrorCode` 分类；
+    引擎加连接状态机 `EnsureLinkAsync`（1s→30s 指数退避、断线即中断本轮、配置错误不重连、`IPlcSyncEngine.IsLinkDown`）
+  - B2：`SiemensOptions.ReadTimeout/WriteTimeout`（默认 2000ms，S7.Net 默认 10000ms）在 `OpenAsync` 前写入 `Plc`；
+    新增 `PlcHostOptions.ScanTimeout` 单轮预算（超额跳过剩余区域并计入 `FailedRegions`）；VitrinRuntime 从 ConnectionOptions 读取
+  - B3：`_plc.OpenAsync(ct)` 连接可取消
+  - **B4（区域级健康状态 PlcRegionState）确认不作为问题**：`ScanCompleted.FailedRegions` + 区域失败/恢复日志 + `IsLinkDown` + `Mirror.Version/LastUpdateTime` 已足够
+  - 文档：`DDON_VITRINPLC_SIEMENS.md` §0 状态列、§3（B1b/B2/B3 已实施、B4 非问题）、§6 路线表、§9.1b/9.4；`DDON_VITRINPLC.md` §6/§15；`Readme.md` 新增「断线与超时」
+
 ### Ddon.Serial 关键设计决策
 1. Pipeline 使用 Ddon.Pipeline（设计文档明确要求）
 2. 每个 Endpoint 完全独立（Worker/Pipeline/Dispatcher/Protocol/Handler）
