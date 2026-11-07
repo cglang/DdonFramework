@@ -123,6 +123,12 @@
   - **B4（区域级健康状态 PlcRegionState）确认不作为问题**：`ScanCompleted.FailedRegions` + 区域失败/恢复日志 + `IsLinkDown` + `Mirror.Version/LastUpdateTime` 已足够
   - 文档：`DDON_VITRINPLC_SIEMENS.md` §0 状态列、§3（B1b/B2/B3 已实施、B4 非问题）、§6 路线表、§9.1b/9.4；`DDON_VITRINPLC.md` §6/§15；`Readme.md` 新增「断线与超时」
 
+- **删除 Ddon.VitrinPLC 死代码 `WriteCommandService` / `IWriteCommandService`**（2026-08）
+  - 删除前核查：源码 0 处 `new WriteCommandService`、0 处 DI 注册、0 处注入/`GetRequiredService`；
+    不在 sln/csproj 中显式列出（SDK 通配）；无程序集扫描机制（Module/EventBus/Bridge）会捕获
+  - 二者与 `PlcSession.SetAsync` 写逻辑重复，写入能力现只保留一条路径
+  - 库构建 0 警告 0 错误；文档 `DDON_VITRINPLC.md` 的目录表/§8.2/§15 #13/§17/§18.2 已同步
+
 ### Ddon.Serial 关键设计决策
 1. Pipeline 使用 Ddon.Pipeline（设计文档明确要求）
 2. 每个 Endpoint 完全独立（Worker/Pipeline/Dispatcher/Protocol/Handler）

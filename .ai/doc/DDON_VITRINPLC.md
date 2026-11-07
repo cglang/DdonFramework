@@ -1,6 +1,6 @@
 # Ddon.VitrinPLC — PLC 统一内存镜像框架（工作原理分析）
 
-> 分析对象：`src/Ddon.VitrinPLC`（52 个源文件 / 约 2950 行，net8.0）
+> 分析对象：`src/Ddon.VitrinPLC`（50 个源文件 / 约 3100 行，net8.0）
 > 分析依据：源码逐文件通读（2026-07 之后的版本，含 `Clients/Mitsubishi/McProtocol*`）
 > 最近变更：**P1 编译期解析（CompiledTag）+ P2 读取规划下沉（IPlcReadPlanner）**，见 §18
 > 核验方式：下文所有结论均可定位到 `文件:行号`；标注 ⚠️ 的为代码事实层面的缺陷，标注 ❓ 的为未验证实现
@@ -68,9 +68,9 @@
 
 | 路径 | 职责 |
 |---|---|
-| `Abstractions/` (10 个接口) | `IPlcHub`、`IPlcSession`、`IPlcMemoryMirror`、`IPlcSyncEngine`、`IPlcClient`、`IPlcClientFactory`、`IPlcAddressParser`、`ITagRegistry`、`IChangeNotifier`、`IWriteCommandService`（最后一个未使用、无实现注册） |
+| `Abstractions/` (12 个文件) | **必需**：`IPlcHub`、`IPlcSession`、`IPlcMemoryMirror`、`IPlcSyncEngine`、`IPlcClient`、`IPlcClientFactory`、`IPlcAddressParser`、`IPlcReadPlanner`、`ITagRegistry`、`IChangeNotifier`；**可选能力**：`IPlcBitWriter`（按位写）、`IPlcFailureClassifier`（链路/配置错误分类） |
 | `Models/` (10 个) | `TagDefinition`、**`CompiledTag`（Tag + 已解析地址 + 字节数，唯一向下传递的 Tag 形态）**、`PlcDataType`、`EndianFormat`、`ParsedAddress`、`MemoryRegion`、`MemoryRegionInfo`、`RegionConfig`、`TagChange`、`WriteResult`、`ScanCompletedEventArgs` |
-| `SyncEngine/` | `PlcSyncEngine`（扫描主循环，只做编排）、`WriteCommandService`（⚠️ 未被使用，但已改为吃 `CompiledTag`） |
+| `SyncEngine/` | `PlcSyncEngine`（扫描主循环，只做编排：连接状态机 + 执行计划 + 区域隔离 + 差分） |
 | `TagEngine/` | `PlcSession`（业务入口）、`TagRegistry`（ConcurrentDictionary）、`ChangeNotifier`（订阅分发） |
 | `Clients/` | `SiemensClient`(S7.Net)、`MitsubishiClient`(手写 MC 3E，Builder 用此实现)、`OmronClient`(手写 FINS/TCP)、`Clients/Mitsubishi/`(另一套 MC 1E/3E/4E 协议族，VitrinRuntime 用此实现) |
 | `AddressParsers/` | Siemens / Mitsubishi / Omron / Modbus 四种地址解析器（随 Client 注入，**每台 PLC 可有不同语法**）；只在两个边界被调用，见 §10 |
@@ -342,7 +342,7 @@ PlcSession.SetAsync<T>(name, value)          // TagEngine/PlcSession.cs:48
 
 3. **写路径不再二次解析**：`IPlcClient` 新增 `WriteBytesAsync(ParsedAddress, byte[])` 重载，`PlcSession` 直接传编译好的 `CompiledTag.Address`。旧的 `WriteBytesAsync(string, byte[])` 保留为兼容入口（内部 `Parser.Parse` 后转调，Parser 仍在 Client 边界内）；接口用默认实现（DIM）把 `ParsedAddress → string` 兜底，因此外部自定义 Client **不必改**也能继续编译运行。
 
-⚠️ `WriteCommandService`（SyncEngine/WriteCommandService.cs）实现了同样的写逻辑，但**未被任何代码调用，也未注册 DI**，属于死代码（保留作 `IWriteCommandService` 扩展点）。
+> 历史说明：曾存在的 `WriteCommandService` / `IWriteCommandService`（与 `PlcSession.SetAsync` 重复的写实现）**已删除** —— 删除前核查确认 0 处实例化、0 处 DI 注册、0 处注入/解析，属纯死代码。写入能力只保留 `PlcSession.SetAsync` 一条路径。
 
 ---
 
@@ -590,7 +590,7 @@ App.axaml.cs:50       services.AddHostedService<AutoConnectHostedService>();   /
 | 10 | 三菱两套实现并存（`MitsubishiClient` vs `McProtocolClient`），行为不一致 | `Clients/` 下 | 维护成本、踩坑风险 |
 | ~~11~~ | ~~奇偏移窗口错位 1 字节~~ | ✅ P2 已修：planner `align: 2` | — |
 | 12 | `MapRegion` 的 `Start/Length` 仍被忽略（`StartOffset` 已修复） | `PlcServiceFactory.cs:23` | 配置项部分形同虚设 |
-| 13 | `WriteCommandService` / `IWriteCommandService` 死代码 | `SyncEngine/WriteCommandService.cs` | 误导，写逻辑其实在 `PlcSession` |
+| ~~13~~ | ~~`WriteCommandService` / `IWriteCommandService` 死代码~~ | ✅ 已删除（核查确认无任何调用点） | — |
 | 14 | `Get<T>` 的类型必须与 Tag 的 `PlcDataType` 一致（`Convert.ChangeType` 陷阱） | `PlcCodec.cs:25` | `Get<short>` 读 UInt16 抛异常 |
 | 15 | 新增协议需改 `VitrinPlcBuilder`（无插件式注册） | `VitrinPlcBuilder.cs` | 扩展要动框架代码 |
 | ~~16~~ | ~~`PlcCodec` 浮点/整数字节序语义不一致~~ | ✅ A1 已修：`Float/Double` 复用 `Int32/Int64` 字节序路径，`ABCD` 对所有类型统一为大端 | 迁移：按整型把 `Endian` 配对即可（Siemens=ABCD） |
@@ -628,7 +628,7 @@ App.axaml.cs:50       services.AddHostedService<AutoConnectHostedService>();   /
 - 旧版本文档中的 `AddressParser.cs`（统一解析器）、`PlcClientType.cs`、`PlcMirrorOptions.cs`、`PlcType` 静态类、`AddPlcMirror()` 单 PLC API **已于当前代码中删除**，阅读老文档时请忽略。
 - 当前 `PlcSyncEngine` 依赖接口 `IPlcMemoryMirror`（架构审查问题 #1、#2、#3 已修复）；`PlcServiceFactory` 用 `ActivatorUtilities` 取代了手工 new 对象图。
 - **P1/P2 重构**（`CompiledTag` + `IPlcReadPlanner`）已落地，见 §18。旧文档中"引擎按地址算窗口""每次 Get 都 parse"的描述已作废。
-- 破坏性变更（相对 P1/P2 之前）：`TagRegistry` 构造函数需要 `IPlcAddressParser`；`PlcMemoryMirror` 构造函数去掉 parser；`PlcMemoryMirror.Read<T>` / `IWriteCommandService.ExecuteAsync` 参数改为 `CompiledTag`；`PlcSyncEngine` / `PlcSession` 构造函数去掉 parser。
+- 破坏性变更（相对 P1/P2 之前）：`TagRegistry` 构造函数需要 `IPlcAddressParser`；`PlcMemoryMirror` 构造函数去掉 parser；`PlcMemoryMirror.Read<T>` 参数改为 `CompiledTag`；`PlcSyncEngine` / `PlcSession` 构造函数去掉 parser。
 
 ---
 
@@ -654,7 +654,7 @@ App.axaml.cs:50       services.AddHostedService<AutoConnectHostedService>();   /
 | 镜像 | `PlcMemoryMirror(EndianFormat)`（去掉 parser），`Read<T>(CompiledTag)`；`MemoryRegion.StartOffset` 随快照更新 |
 | 会话 | `PlcSession` 去掉 parser，`Get/SetAsync/AddTag` 全走 `CompiledTag`；写调用传 `ParsedAddress` |
 | 装配 | `PlcServiceFactory` 只把 `client.Parser` 交给 `TagRegistry` |
-| 死代码 | `IWriteCommandService.ExecuteAsync` 参数改为 `CompiledTag`（顺带去掉 parser 依赖） |
+| 死代码 | `IWriteCommandService.ExecuteAsync` 参数改为 `CompiledTag`（该类型后续已删除，见 §15 #13） |
 
 ### 18.3 变更后的依赖方向
 
