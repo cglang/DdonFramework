@@ -6,12 +6,15 @@ public class WpfClipboard : IClipboard
 {
     public Task<string> GetTextAsync()
     {
-        return Task.FromResult(System.Windows.Clipboard.GetText() ?? string.Empty);
+        var text = System.Windows.Application.Current.Dispatcher.Invoke(
+            () => System.Windows.Clipboard.GetText() ?? string.Empty);
+        return Task.FromResult(text);
     }
 
     public Task SetTextAsync(string text)
     {
-        System.Windows.Clipboard.SetText(text);
+        System.Windows.Application.Current.Dispatcher.Invoke(
+            () => System.Windows.Clipboard.SetText(text));
         return Task.CompletedTask;
     }
 }

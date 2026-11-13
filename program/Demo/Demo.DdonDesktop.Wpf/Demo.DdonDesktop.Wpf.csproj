@@ -1,0 +1,53 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Demo.DdonDesktop.Wpf</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Ddon.Desktop.Wpf\Ddon.Desktop.Wpf.csproj"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+  </ItemGroup>
+
+  <!-- 前端依赖安装 -->
+  <Target Name="NpmInstall" BeforeTargets="Build" Condition="!Exists('frontend\node_modules')">
+    <Exec Command="npm install" WorkingDirectory="frontend"/>
+  </Target>
+
+  <!-- 正式环境构建：Vue 前端产物输出到 wwwroot -->
+  <Target Name="NpmBuild" BeforeTargets="Build" Condition="'$(Configuration)'=='Release'">
+    <Exec Command="npm run build" WorkingDirectory="frontend"/>
+  </Target>
+
+  <!-- wwwroot 需要复制到输出目录/发布目录，供 Kestrel 的 UseFileServer 使用 -->
+  <Target Name="CopyWebRoot" AfterTargets="Build" Condition="Exists('wwwroot')">
+    <ItemGroup>
+      <WebRootFile Include="wwwroot\**\*"/>
+    </ItemGroup>
+    <Copy SourceFiles="@(WebRootFile)"
+          DestinationFiles="@(WebRootFile->'$(OutDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true"/>
+  </Target>
+
+  <Target Name="CopyWebRootOnPublish" AfterTargets="Publish" Condition="Exists('wwwroot')">
+    <ItemGroup>
+      <WebRootPublishFile Include="wwwroot\**\*"/>
+    </ItemGroup>
+    <Copy SourceFiles="@(WebRootPublishFile)"
+          DestinationFiles="@(WebRootPublishFile->'$(PublishDir)wwwroot\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true"/>
+  </Target>
+
+</Project>

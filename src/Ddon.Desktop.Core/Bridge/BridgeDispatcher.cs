@@ -8,7 +8,9 @@ namespace Ddon.Desktop.Core.Bridge;
 public class BridgeDispatcher : IBridgeDispatcher
 {
     private readonly IServiceProvider _serviceProvider;
-    private static readonly ConcurrentDictionary<string, MethodEntry?> _methods = new();
+
+    /// <summary>方法名 → 反射入口缓存；未找到时也缓存 null，避免每次调用都全量扫描程序集。</summary>
+    private static readonly ConcurrentDictionary<string, BridgeReflection.MethodEntry?> _methods = new();
 
     public BridgeDispatcher(IServiceProvider serviceProvider)
     {
@@ -17,7 +19,7 @@ public class BridgeDispatcher : IBridgeDispatcher
 
     public async Task<object?> DispatchAsync(string method, object? payload)
     {
-        var entry = _methods.GetOrAdd(method, _ => FindMethod(method));
+        var entry = _methods.GetOrAdd(method, BridgeReflection.Find);
 
         if (entry is null)
             throw new InvalidOperationException($"Bridge method '{method}' not found");
@@ -37,13 +39,21 @@ public class BridgeDispatcher : IBridgeDispatcher
             throw tie.InnerException ?? tie;
         }
 
-        if (result is not Task task) 
+        if (result is not Task task)
             return result;
-        
+
         await task;
-        var resultProperty = task.GetType().GetProperty("Result");
+
+        // 非泛型 Task 没有返回值，避免把内部的 VoidTaskResult 序列化成 {}
+        var returnType = entry.Method.ReturnType;
+        if (!returnType.IsGenericType)
+            return null;
+
+        var resultProperty = returnType.GetProperty("Result");
         return resultProperty?.GetValue(task);
     }
+
+    public IReadOnlyList<BridgeServiceDescriptor> Describe() => BridgeReflection.Describe();
 
     private static object?[] DeserializeArgs(MethodInfo method, object? payload)
     {
@@ -56,7 +66,18 @@ public class BridgeDispatcher : IBridgeDispatcher
 
         if (parameters.Length == 1)
         {
-            var raw = RawValue(payload, parameters[0].ParameterType);
+            var parameter = parameters[0];
+
+            // 单参数且为简单类型时，允许前端传 { text: "..." } 形式的对象
+            if (payload is JsonElement single &&
+                single.ValueKind == JsonValueKind.Object &&
+                IsSimpleType(parameter.ParameterType) &&
+                TryGetProperty(single, parameter.Name!, out var property))
+            {
+                return [JsonSerializer.Deserialize(property.GetRawText(), parameter.ParameterType, _jsonOptions)];
+            }
+
+            var raw = RawValue(payload, parameter.ParameterType);
             return [raw];
         }
 
@@ -67,12 +88,45 @@ public class BridgeDispatcher : IBridgeDispatcher
         for (var i = 0; i < parameters.Length; i++)
         {
             var param = parameters[i];
-            if (je.TryGetProperty(param.Name!, out var prop))
+            if (TryGetProperty(je, param.Name!, out var prop))
                 args[i] = JsonSerializer.Deserialize(prop.GetRawText(), param.ParameterType, _jsonOptions);
             else
                 args[i] = param.DefaultValue;
         }
         return args;
+    }
+
+    private static bool IsSimpleType(Type type)
+    {
+        var target = Nullable.GetUnderlyingType(type) ?? type;
+
+        return target.IsPrimitive
+               || target.IsEnum
+               || target == typeof(string)
+               || target == typeof(decimal)
+               || target == typeof(DateTime)
+               || target == typeof(DateTimeOffset)
+               || target == typeof(TimeSpan)
+               || target == typeof(Guid);
+    }
+
+    /// <summary>属性名匹配：先精确匹配，再忽略大小写，兼容前端 camelCase / PascalCase 两种写法。</summary>
+    private static bool TryGetProperty(JsonElement element, string name, out JsonElement value)
+    {
+        if (element.TryGetProperty(name, out value))
+            return true;
+
+        foreach (var property in element.EnumerateObject())
+        {
+            if (property.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
     }
 
     private static object? RawValue(object? value, Type targetType)
@@ -90,68 +144,5 @@ public class BridgeDispatcher : IBridgeDispatcher
         return JsonSerializer.Deserialize(JsonSerializer.Serialize(value), targetType, _jsonOptions);
     }
 
-    private static readonly JsonSerializerOptions _jsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true
-    };
-
-    private static MethodEntry? FindMethod(string fullName)
-    {
-        string? serviceFilter = null;
-        string methodFilter;
-
-        var dot = fullName.IndexOf('.');
-        if (dot > 0)
-        {
-            serviceFilter = fullName[..dot];
-            methodFilter = fullName[(dot + 1)..];
-        }
-        else
-        {
-            methodFilter = fullName;
-        }
-
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            if (assembly.IsDynamic)
-                continue;
-
-            Type[] types;
-            try
-            {
-                types = assembly.GetExportedTypes();
-            }
-            catch
-            {
-                continue;
-            }
-
-            foreach (var type in types)
-            {
-                var serviceAttr = type.GetCustomAttribute<BridgeServiceAttribute>();
-                if (serviceAttr is null)
-                    continue;
-
-                var serviceName = serviceAttr.Name ?? type.Name;
-
-                if (serviceFilter is not null &&
-                    !serviceName.Equals(serviceFilter, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.Instance))
-                {
-                    var methodAttr = method.GetCustomAttribute<BridgeMethodAttribute>();
-                    var methodName = methodAttr?.Name ?? method.Name;
-
-                    if (methodName.Equals(methodFilter, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return new MethodEntry(type, method);
-                    }
-                }
-            }
-        }
-        return null;
-    }
-
-    private record MethodEntry(Type ServiceType, MethodInfo Method);
+    private static readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
 }

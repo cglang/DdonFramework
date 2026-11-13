@@ -11,16 +11,20 @@ public partial class MainWindow : Window
 
     public IBridgeDispatcher? BridgeDispatcher { get; set; }
 
+    /// <summary>是否开启 WebView2 开发者工具（F12 / 右键检查）。</summary>
+    public bool EnableDevTools { get; private set; } = true;
+
     public MainWindow()
     {
         InitializeComponent();
     }
 
-    public void ApplyConfig(string title, string loadingTitle, string loadingText)
+    public void ApplyConfig(string title, string loadingTitle, string loadingText, bool enableDevTools = true)
     {
         Title = title;
         LoadingTitleBlock.Text = loadingTitle;
         LoadingTextBlock.Text = loadingText;
+        EnableDevTools = enableDevTools;
     }
 
     public void SetLoadingText(string text)
@@ -28,19 +32,22 @@ public partial class MainWindow : Window
         Dispatcher.Invoke(() => LoadingTextBlock.Text = text);
     }
 
-    public async Task InitializeWebViewAsync(string url)
+    /// <param name="transport">由 DI 传入的同一个 WebViewTransport，保证后端 PublishAsync 能发到前端</param>
+    public async Task InitializeWebViewAsync(string url, WebViewTransport? transport = null)
     {
         await WebView.EnsureCoreWebView2Async();
 
-        _transport = new WebViewTransport
+        WebView.CoreWebView2.Settings.AreDevToolsEnabled = EnableDevTools;
+        WebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = EnableDevTools;
+
+        _transport = transport ?? new WebViewTransport();
+        _transport.ChromeWebView = WebView.CoreWebView2;
+        _transport.Dispatcher = action => WebView.Dispatcher.Invoke(action);
+        _transport.OnInvoke = async (method, payload) =>
         {
-            ChromeWebView = WebView.CoreWebView2,
-            OnInvoke = async (method, payload) =>
-            {
-                if (BridgeDispatcher is not null)
-                    return await BridgeDispatcher.DispatchAsync(method, payload);
-                throw new InvalidOperationException("Dispatcher not configured");
-            }
+            if (BridgeDispatcher is not null)
+                return await BridgeDispatcher.DispatchAsync(method, payload);
+            throw new InvalidOperationException("Dispatcher not configured");
         };
 
         WebView.CoreWebView2.WebMessageReceived += async (sender, args) =>
