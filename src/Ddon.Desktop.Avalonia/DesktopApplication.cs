@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Ddon.Desktop.Avalonia.Platform;
 using Ddon.Desktop.Avalonia.Transport;
@@ -55,13 +56,22 @@ public abstract class DesktopApplication : Application
         var windowWidth = Configuration.GetValue<int>("Window:Width");
         var windowHeight = Configuration.GetValue<int>("Window:Height");
 
-        var mainWindow = new MainWindow();
+        // None（无边框自定义标题栏）/ Full（系统标题栏）
+        var decorations = Configuration.GetValue<string>("Window:Decorations") ?? "None";
+        var windowDecorations = Enum.TryParse<WindowDecorations>(decorations, true, out var wd)
+            ? wd
+            : WindowDecorations.None;
+
+        var mainWindow = new MainWindow()
+        {
+            WindowDecorations = windowDecorations
+        };
 
         // 这里需要启动一个桌面窗口 用来加载WebView
         mainWindow.ApplyConfig(windowTitle, loadingTitle, loadingText,
-            Enum.TryParse<global::Avalonia.Controls.WindowState>(windowState, true, out var ws)
+            Enum.TryParse<WindowState>(windowState, true, out var ws)
                 ? ws
-                : global::Avalonia.Controls.WindowState.Maximized,
+                : WindowState.Maximized,
             windowWidth > 0 ? windowWidth : 800,
             windowHeight > 0 ? windowHeight : 500);
         mainWindow.SetOnClosing(() => _desktopHost?.StopAsync() ?? Task.CompletedTask);

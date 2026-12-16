@@ -1,4 +1,5 @@
-﻿using System.Text;
+﻿using System.Collections.Concurrent;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Avalonia.Controls;
@@ -21,7 +22,8 @@ public class AvaloniaWebViewTransport : ITransport
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    private readonly Dictionary<string, Delegate> _handlers = new();
+    private readonly ConcurrentDictionary<string, List<Delegate>> _handlers =
+        new(StringComparer.OrdinalIgnoreCase);
     private readonly IBridgeDispatcher _bridgeDispatcher;
     private readonly ILogger<AvaloniaWebViewTransport> _logger;
 
@@ -42,20 +44,51 @@ public class AvaloniaWebViewTransport : ITransport
         await PostMessage("event", new BridgeEvent { Name = eventName, Data = data });
     }
 
+    public Task EmitAsync(string eventName, object? data = null)
+    {
+        InvokeHandlers(eventName, data);
+        return Task.CompletedTask;
+    }
+
     public void On<T>(string eventName, Action<T> handler)
     {
-        _handlers[eventName] = handler;
+        if (string.IsNullOrWhiteSpace(eventName) || handler is null)
+            return;
+
+        var list = _handlers.GetOrAdd(eventName, _ => []);
+        lock (list)
+            list.Add(handler);
     }
 
     public void Off(string eventName)
     {
-        _handlers.Remove(eventName);
+        if (!string.IsNullOrWhiteSpace(eventName))
+            _handlers.TryRemove(eventName, out _);
+    }
+
+    public int SubscriberCount(string eventName)
+    {
+        if (!_handlers.TryGetValue(eventName, out var list))
+            return 0;
+
+        lock (list)
+            return list.Count;
     }
 
     public async Task HandleMessage(string message)
     {
         // args.Body 一次性反序列化为具体的消息对象,避免反复用 JsonDocument 取数
-        var envelope = JsonSerializer.Deserialize<WebViewMessage>(message, _jsonOptions);
+        WebViewMessage? envelope;
+        try
+        {
+            envelope = JsonSerializer.Deserialize<WebViewMessage>(message, _jsonOptions);
+        }
+        catch (JsonException)
+        {
+            // 非桥接协议消息直接忽略
+            return;
+        }
+
         if (envelope is null || string.IsNullOrEmpty(envelope.Type))
         {
             _logger.LogWarning("收到消息: WebView → Native | 操作: 未知 | 消息无法解析");
@@ -124,15 +157,38 @@ public class AvaloniaWebViewTransport : ITransport
         _logger.LogDebug("收到消息: WebView → Native | 操作: event | 事件名: {EventName} | 数据: {Data}",
             bridgeEvent.Name, FormatPayload(bridgeEvent.Data));
 
-        if (_handlers.TryGetValue(bridgeEvent.Name, out var handler))
-        {
-            var targetType = handler.GetType().GetGenericArguments()[1];
-            var payload = ConvertPayload(bridgeEvent.Data, targetType);
-            handler.DynamicInvoke(payload);
-        }
-        else
+        if (!_handlers.ContainsKey(bridgeEvent.Name))
         {
             _logger.LogWarning("收到消息: WebView → Native | 操作: event | 事件名: {EventName} | 无订阅者", bridgeEvent.Name);
+            return;
+        }
+
+        InvokeHandlers(bridgeEvent.Name, bridgeEvent.Data);
+    }
+
+    private void InvokeHandlers(string eventName, object? data)
+    {
+        if (!_handlers.TryGetValue(eventName, out var list))
+            return;
+
+        Delegate[] snapshot;
+        lock (list)
+            snapshot = [.. list];
+
+        foreach (var handler in snapshot)
+        {
+            try
+            {
+                var targetType = handler.Method.GetParameters() is { Length: > 0 } parameters
+                    ? parameters[0].ParameterType
+                    : typeof(object);
+                var payload = ConvertPayload(data, targetType);
+                handler.DynamicInvoke(payload);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "事件处理器执行失败: {EventName}", eventName);
+            }
         }
     }
 
@@ -154,12 +210,17 @@ public class AvaloniaWebViewTransport : ITransport
 
     private static object? ConvertPayload(object? data, Type targetType)
     {
+        if (data is null)
+            return targetType.IsValueType ? Activator.CreateInstance(targetType) : null;
+
+        if (targetType.IsInstanceOfType(data))
+            return data;
+
         return data switch
         {
             JsonElement je => JsonSerializer.Deserialize(je.GetRawText(), targetType, _jsonOptions),
-            not null => JsonSerializer.Deserialize(JsonSerializer.Serialize(data, _jsonOptions), targetType,
-                _jsonOptions),
-            null => null
+            _ => JsonSerializer.Deserialize(JsonSerializer.Serialize(data, _jsonOptions), targetType,
+                _jsonOptions)
         };
     }
 

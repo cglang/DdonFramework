@@ -18,6 +18,8 @@ public class DesktopHost
 
         webBuilder.WebHost.UseUrls(builder.Urls);
         webBuilder.Logging.ClearProviders();
+        foreach (var la in builder.LoggingActions)
+            la(webBuilder.Logging);
 
         webBuilder.Services.AddDesktop();
         foreach (var sa in builder.ServiceActions)
@@ -33,7 +35,15 @@ public class DesktopHost
 
         var app = webBuilder.Build();
 
+        // 部分 .NET 版本下 WebHost.UseUrls 不会同步到 WebApplication.Urls，
+        // 这里显式写入，避免回退到默认的 http://localhost:5000
+        app.Urls.Clear();
+        foreach (var url in builder.Urls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            app.Urls.Add(url);
+
         app.UseCors();
+        foreach (var aa in builder.ApplicationActions)
+            aa(app);
         app.UseFileServer();
         app.MapControllers();
         

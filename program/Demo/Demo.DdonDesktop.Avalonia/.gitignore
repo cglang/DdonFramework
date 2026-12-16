@@ -1,0 +1,5 @@
+bin/
+obj/
+frontend/node_modules/
+logs/
+*.user
