@@ -56,9 +56,15 @@ public abstract class DesktopApplication : Application
         var windowWidth = Configuration.GetValue<int>("Window:Width");
         var windowHeight = Configuration.GetValue<int>("Window:Height");
 
+        // None（无边框自定义标题栏）/ Full（系统标题栏）
+        var decorations = Configuration.GetValue<string>("Window:Decorations") ?? "None";
+        var windowDecorations = Enum.TryParse<WindowDecorations>(decorations, true, out var wd)
+            ? wd
+            : WindowDecorations.None;
+
         var mainWindow = new MainWindow()
         {
-            WindowDecorations = WindowDecorations.None
+            WindowDecorations = windowDecorations
         };
 
         // 这里需要启动一个桌面窗口 用来加载WebView
