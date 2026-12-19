@@ -62,7 +62,7 @@ namespace Ddon.VitrinPLC.TagEngine
                     return WriteResult.Ok(tag.Name, value);
                 }
 
-                var bytes = PlcCodec.Encode(value, tag.Type, _endian, addr.ByteOffset, addr.BitIndex, tag.StringLength);
+                var bytes = PlcCodec.Encode(value, tag.Type, _endian, addr.ByteOffset, addr.BitIndex, tag.Length);
 
                 if (tag.Type == PlcDataType.Bool)
                 {

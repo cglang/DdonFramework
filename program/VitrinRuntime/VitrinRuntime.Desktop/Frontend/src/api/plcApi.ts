@@ -120,14 +120,14 @@ export const plcData = {
   listTags: (groupId: string) =>
     invoke<TagInfo[]>('PlcData.ListTags', { groupId }),
 
-  addTag: (groupId: string, tagName: string, address: string, dataType: string, stringLength = 0) =>
-    invoke<AddTagResult>('PlcData.AddTag', { groupId, tagName, address, dataType, stringLength }),
+  addTag: (groupId: string, tagName: string, address: string, dataType: string, length = 0) =>
+    invoke<AddTagResult>('PlcData.AddTag', { groupId, tagName, address, dataType, length }),
 
   removeTag: (tagId: string) =>
     invoke<boolean>('PlcData.RemoveTag', { tagId }),
 
-  updateTag: (tagId: string, tagName: string, address: string, dataType: string, stringLength = 0) =>
-    invoke<AddTagResult>('PlcData.UpdateTag', { tagId, tagName, address, dataType, stringLength }),
+  updateTag: (tagId: string, tagName: string, address: string, dataType: string, length = 0) =>
+    invoke<AddTagResult>('PlcData.UpdateTag', { tagId, tagName, address, dataType, length }),
 
   readTag: (tagId: string) =>
     invoke<unknown>('PlcData.ReadTag', { tagId }),

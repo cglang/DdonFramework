@@ -63,7 +63,7 @@ public sealed class AddTagRequest
     public string TagName { get; set; } = string.Empty;
     public string Address { get; set; } = string.Empty;
     public string DataType { get; set; } = "Int32";
-    public int StringLength { get; set; }
+    public int Length { get; set; }
 }
 
 public sealed class UpdateTagRequest
@@ -72,7 +72,7 @@ public sealed class UpdateTagRequest
     public string TagName { get; set; } = string.Empty;
     public string Address { get; set; } = string.Empty;
     public string DataType { get; set; } = "Int32";
-    public int StringLength { get; set; }
+    public int Length { get; set; }
 }
 
 public sealed class TagIdRequest

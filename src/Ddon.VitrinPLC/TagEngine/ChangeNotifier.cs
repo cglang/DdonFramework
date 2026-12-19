@@ -24,7 +24,7 @@ namespace Ddon.VitrinPLC.TagEngine
 
             var sub = new Subscription(tagName, (_, newVal) =>
             {
-                try { handler((T)Convert.ChangeType(newVal, typeof(T))); }
+                try { handler(CastValue<T>(newVal)); }
                 catch { }
             }, this);
 
@@ -47,7 +47,7 @@ namespace Ddon.VitrinPLC.TagEngine
 
             var sub = new Subscription(tagName, (oldVal, newVal) =>
             {
-                try { onChanged((T)Convert.ChangeType(oldVal, typeof(T)), (T)Convert.ChangeType(newVal, typeof(T))); }
+                try { onChanged(CastValue<T>(oldVal), CastValue<T>(newVal)); }
                 catch { }
             }, this);
 
@@ -93,6 +93,13 @@ namespace Ddon.VitrinPLC.TagEngine
                 if (_subs.TryGetValue(tagName, out var list))
                     list.Remove(sub);
             }
+        }
+
+        private static T CastValue<T>(object value)
+        {
+            if (value is null) return default!;
+            if (value is T typed) return typed;
+            return (T)Convert.ChangeType(value, typeof(T));
         }
 
         // ── 内部订阅句柄 ──────────────────────────────────

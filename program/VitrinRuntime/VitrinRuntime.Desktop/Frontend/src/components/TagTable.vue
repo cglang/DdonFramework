@@ -14,7 +14,7 @@
     tagName: '',
     address: '',
     dataType: 'Int32',
-    stringLength: 0,
+    length: 0,
   });
   const editingValue = ref<{ [key: string]: unknown }>({});
   const writingTags = ref<Set<string>>(new Set());
@@ -35,7 +35,7 @@
     tagName: '',
     address: '',
     dataType: 'Int32',
-    stringLength: 0,
+    length: 0,
   });
 
   // 历史记录弹窗状态
@@ -114,10 +114,10 @@
       return;
     }
     try {
-      await plcData.addTag(props.groupId, editForm.tagName, editForm.address, editForm.dataType, editForm.stringLength);
+      await plcData.addTag(props.groupId, editForm.tagName, editForm.address, editForm.dataType, editForm.length);
       ElMessage.success('点位添加成功');
       dialogVisible.value = false;
-      Object.assign(editForm, { tagName: '', address: '', dataType: 'Int32', stringLength: 0 });
+      Object.assign(editForm, { tagName: '', address: '', dataType: 'Int32', length: 0 });
       await loadTags();
       emit('refresh');
     } catch (e: any) {
@@ -146,7 +146,7 @@
     editFormState.tagName = tag.name;
     editFormState.address = tag.address;
     editFormState.dataType = tag.dataType;
-    editFormState.stringLength = 0;
+    editFormState.length = 0;
     editDialogVisible.value = true;
   }
 
@@ -156,7 +156,7 @@
       return;
     }
     try {
-      await plcData.updateTag(editingTagId.value, editFormState.tagName, editFormState.address, editFormState.dataType, editFormState.stringLength);
+      await plcData.updateTag(editingTagId.value, editFormState.tagName, editFormState.address, editFormState.dataType, editFormState.length);
       ElMessage.success('点位更新成功');
       editDialogVisible.value = false;
       await loadTags();
@@ -288,7 +288,7 @@
           </el-select>
         </el-form-item>
         <el-form-item v-if="editForm.dataType === 'String'" label="字符串长度">
-          <el-input-number v-model="editForm.stringLength" :min="1" :max="1024" />
+          <el-input-number v-model="editForm.length" :min="1" :max="1024" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -313,7 +313,7 @@
           </el-select>
         </el-form-item>
         <el-form-item v-if="editFormState.dataType === 'String'" label="字符串长度">
-          <el-input-number v-model="editFormState.stringLength" :min="1" :max="1024" />
+          <el-input-number v-model="editFormState.length" :min="1" :max="1024" />
         </el-form-item>
       </el-form>
       <template #footer>

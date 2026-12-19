@@ -256,7 +256,7 @@ ScanCompleted?.Invoke(this, new ScanCompletedEventArgs{...}); // ⑤ 周期事�
 | Bool | 1（按位访问同一字节） | UInt32 | 4 |
 | Byte | 1 | Float | 4 |
 | Int16 / UInt16 | 2 | Double | 8 |
-| Int32 | 4 | String | `StringLength`（≤0 则 256），**ASCII 定长** |
+| Int32 | 4 | String | `Length`（≤0 则 256），**ASCII 定长** |
 
 `EndianFormat`（ABCD/BADC/CDAB/DCBA）描述 **PLC 的存储顺序**，语义对**所有多字节类型统一**（这是 A1 修复的核心保证）：
 
@@ -282,7 +282,7 @@ EncodeFloat    => EncodeInt32(BitConverter.SingleToInt32Bits(v), endian)
 
 | 类型 | 偏移/结构 | 读写行为 |
 |---|---|---|
-| `String` | 用户给的地址即首字符 | 裸 ASCII，`TrimEnd('\0')`；写按 `StringLength` 补 0 |
+| `String` | 用户给的地址即首字符 | 裸 ASCII，`TrimEnd('\0')`；写按 `Length` 补 0 |
 
 > **不实现 `S7String`（刻意设计）**：S7 的 `STRING` 结构（2 字节 MaxLen/ActLen 头）以及其他编码（UTF-8 / `WString` / BCD 等）不在框架内处理。
 > 需要时由业务层自行处理：声明 `Byte` 点位逐字节读写，或通过 `session.Mirror.GetRegion(regionKey)` 取原始字节自行解码。
@@ -303,7 +303,7 @@ PlcSession.Get<T>(name)                     // TagEngine/PlcSession.cs:42
   → TagRegistry.ResolveCompiled(name)       // 未注册 → KeyNotFoundException；命中即 CompiledTag（无 parse）
   → PlcMemoryMirror.Read<T>(compiled)       // PlcMemoryMirror.cs:51
       → GetRegion(tag.RegionKey)            // 拿当前 BufferSlice 引用（无锁）
-      → PlcCodec.Read<T>(slice, tag.Address, tag.StringLength, Endian)   // ★ 直接用编译好的偏移
+      → PlcCodec.Read<T>(slice, tag.Address, tag.Length, Endian)   // ★ 直接用编译好的偏移
 ```
 
 全程无 IO、无锁（只读一次引用），耗时 ~百纳秒级；**代价是"值是上一次扫描的"**。
@@ -330,7 +330,7 @@ PlcSession.SetAsync<T>(name, value)          // TagEngine/PlcSession.cs:48
        await bitWriter.WriteBitAsync(addr, value, ct);          // ★ PLC 侧保证原子性
    else
    {
-       var bytes = PlcCodec.Encode(value, tag.Type, _endian, addr.ByteOffset, addr.BitIndex, tag.StringLength);
+       var bytes = PlcCodec.Encode(value, tag.Type, _endian, addr.ByteOffset, addr.BitIndex, tag.Length);
        bytes[0] = SetBit(mirror.GetRegion(addr.RegionKey).ReadByte(addr.ByteOffset), addr.BitIndex, value);
        await _client.WriteBytesAsync(addr, bytes, ct);          // 整字节下发（1 字节）
    }

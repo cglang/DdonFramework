@@ -145,7 +145,7 @@ var actLen = slice.ReadByte(20 + 1);                        // 自己按 S7 STRI
 var text   = Encoding.ASCII.GetString(slice.ReadBytes(20 + 2, actLen));
 ```
 
-> 约定：`PlcDataType.String` 恒为 **ASCII 定长**（写时按 `StringLength` 补 0、读时 `TrimEnd('\0')`）。要其它编码/结构请走上面的路径 B。
+> 约定：`PlcDataType.String` 恒为 **ASCII 定长**（写时按 `Length` 补 0、读时 `TrimEnd('\0')`）。要其它编码/结构请走上面的路径 B。
 
 ### A3. 类型映射与 `Get<T>` 陷阱
 

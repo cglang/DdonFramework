@@ -49,7 +49,7 @@ namespace Ddon.VitrinPLC
         public T Read<T>(CompiledTag tag)
         {
             var data = GetRegion(tag.RegionKey);
-            return PlcCodec.Read<T>(data, tag.Address, tag.StringLength, Endian);
+            return PlcCodec.Read<T>(data, tag.Address, tag.Length, Endian);
         }
 
         public IReadOnlyDictionary<string, MemoryRegionInfo> GetRegionInfo()

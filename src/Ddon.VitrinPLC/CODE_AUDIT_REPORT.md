@@ -205,7 +205,7 @@ if (!Equals(oldV, newV)) changes.Add(...);
 
 ```csharp
 // PlcSession.cs:57-62
-bytes = PlcCodec.Encode(value, tag.Type, _endian, addr.ByteOffset, addr.BitIndex, tag.StringLength);
+bytes = PlcCodec.Encode(value, tag.Type, _endian, addr.ByteOffset, addr.BitIndex, tag.Length);
 var region = _mirror.GetRegion(addr.RegionKey);
 bytes[0] = SetBit(region.ReadByte(addr.ByteOffset), addr.BitIndex, Convert.ToBoolean(value));
 ```

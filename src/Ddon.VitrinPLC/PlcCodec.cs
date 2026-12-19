@@ -6,11 +6,11 @@ namespace Ddon.VitrinPLC
 {
     public static class PlcCodec
     {
-        private const int DefaultStringLength = 256;
+        private const int DefaultLength = 256;
 
-        public static T Read<T>(BufferSlice data, ParsedAddress addr, int stringLength = 0, EndianFormat endian = EndianFormat.ABCD)
+        public static T Read<T>(BufferSlice data, ParsedAddress addr, int length = 0, EndianFormat endian = EndianFormat.ABCD)
         {
-            var length = stringLength > 0 ? stringLength : DefaultStringLength;
+            var effectiveLength = length > 0 ? length : DefaultLength;
 
             object value = addr.DataType switch
             {
@@ -22,17 +22,21 @@ namespace Ddon.VitrinPLC
                 PlcDataType.UInt32 => ReadUInt32(data, addr.ByteOffset, endian),
                 PlcDataType.Float => ReadFloat(data, addr.ByteOffset, endian),
                 PlcDataType.Double => ReadDouble(data, addr.ByteOffset, endian),
-                PlcDataType.String => ReadString(data, addr.ByteOffset, length),
+                PlcDataType.String => ReadString(data, addr.ByteOffset, effectiveLength),
+                PlcDataType.Bytes => data.ReadBytes(addr.ByteOffset, effectiveLength),
                 _ => throw new NotSupportedException($"不支持的类型: {addr.DataType}")
             };
+
+            if (value is T typed)
+                return typed;
 
             return (T)Convert.ChangeType(value, typeof(T));
         }
 
         public static byte[] Encode<T>(T value, PlcDataType type, EndianFormat endian = EndianFormat.ABCD,
-            int byteOffset = 0, int bitIndex = 0, int stringLength = 0)
+            int byteOffset = 0, int bitIndex = 0, int length = 0)
         {
-            var length = stringLength > 0 ? stringLength : DefaultStringLength;
+            var effectiveLength = length > 0 ? length : DefaultLength;
 
             return type switch
             {
@@ -44,7 +48,8 @@ namespace Ddon.VitrinPLC
                 PlcDataType.UInt32 => EncodeUInt32(Convert.ToUInt32(value), endian),
                 PlcDataType.Float => EncodeFloat(Convert.ToSingle(value), endian),
                 PlcDataType.Double => EncodeDouble(Convert.ToDouble(value), endian),
-                PlcDataType.String => EncodeString(Convert.ToString(value), length),
+                PlcDataType.String => EncodeString(Convert.ToString(value), effectiveLength),
+                PlcDataType.Bytes => EncodeBytes(value, effectiveLength),
                 _ => throw new NotSupportedException($"不支持的类型: {type}")
             };
         }
@@ -170,6 +175,21 @@ namespace Ddon.VitrinPLC
             var enc = Encoding.ASCII.GetBytes(s ?? string.Empty);
             Buffer.BlockCopy(enc, 0, bytes, 0, Math.Min(enc.Length, len));
             return bytes;
+        }
+
+        private static byte[] EncodeBytes<T>(T value, int len)
+        {
+            byte[] source;
+            if (value is byte[] bytes)
+                source = bytes;
+            else if (value is string text)
+                source = Encoding.ASCII.GetBytes(text);
+            else
+                throw new NotSupportedException($"Bytes 类型仅支持 byte[] 或字符串，实际为 {value?.GetType().Name ?? "null"}");
+
+            var result = new byte[len];
+            Buffer.BlockCopy(source, 0, result, 0, Math.Min(source.Length, len));
+            return result;
         }
 
 

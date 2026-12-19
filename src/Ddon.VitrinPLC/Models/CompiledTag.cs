@@ -15,7 +15,7 @@ public sealed class CompiledTag
 
     public string Name => Definition.Name;
     public PlcDataType Type => Definition.Type;
-    public int StringLength => Definition.StringLength;
+    public int Length => Definition.Length;
     public string RegionKey => Address.RegionKey;
     public string Area => Address.Area;
     public int StartOffset => Address.ByteOffset;
@@ -27,5 +27,5 @@ public sealed class CompiledTag
         $"[{Type}] {Name} @ {Address.Original} → {RegionKey}[{StartOffset}..{EndOffset})";
 
     public static CompiledTag Compile(TagDefinition definition, ParsedAddress address) =>
-        new(definition, address, PlcByteSize.Get(definition.Type, definition.StringLength));
+        new(definition, address, PlcByteSize.Get(definition.Type, definition.Length));
 }

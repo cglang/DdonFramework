@@ -140,7 +140,7 @@ public sealed class PlcDataService
             Name = req.TagName,
             Address = req.Address,
             DataType = plcType,
-            StringLength = req.StringLength
+            Length = req.Length
         };
         _store.AddTag(tag);
 
@@ -148,7 +148,7 @@ public sealed class PlcDataService
         {
             var session = _hub.For(group.PlcName);
             var fullName = GetFullTagName(group, tag.Name);
-            var tagDefinition = new TagDefinition(fullName, tag.Address, tag.DataType, tag.StringLength);
+            var tagDefinition = new TagDefinition(fullName, tag.Address, tag.DataType, tag.Length);
             session.AddTag(tagDefinition);
             _subscriptionManager.SubscribeTag(group.PlcName, tagDefinition);
         }
@@ -219,7 +219,7 @@ public sealed class PlcDataService
             Name = req.TagName,
             Address = req.Address,
             DataType = plcType,
-            StringLength = req.StringLength,
+            Length = req.Length,
             CreatedAt = oldTag.CreatedAt
         };
         _store.UpdateTag(updatedTag);
@@ -237,7 +237,7 @@ public sealed class PlcDataService
                 session.RemoveTag(oldFullName);
 
                 var newFullName = GetFullTagName(group, req.TagName);
-                var tagDefinition = new TagDefinition(newFullName, req.Address, plcType, req.StringLength);
+                var tagDefinition = new TagDefinition(newFullName, req.Address, plcType, req.Length);
                 session.AddTag(tagDefinition);
 
                 _subscriptionManager.SubscribeTag(group.PlcName, tagDefinition);

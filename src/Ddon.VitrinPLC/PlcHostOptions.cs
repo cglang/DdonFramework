@@ -21,9 +21,9 @@ namespace Ddon.VitrinPLC
 
         internal List<RegionConfig> Regions { get; } = new();
 
-        public PlcHostOptions MapTag(string name, string address, PlcDataType type, int stringLength = 0)
+        public PlcHostOptions MapTag(string name, string address, PlcDataType type, int length = 0)
         {
-            Tags.Add(new TagDefinition(name, address, type, stringLength));
+            Tags.Add(new TagDefinition(name, address, type, length));
             return this;
         }
 

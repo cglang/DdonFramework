@@ -139,7 +139,7 @@ public sealed class PlcManager
                 {
                     var group = _store.GetGroup(tag.GroupId);
                     var fullName = group is not null ? $"{req.Name}.{group.Name}.{tag.Name}" : tag.Name;
-                    host.MapTag(fullName, tag.Address, tag.DataType, tag.StringLength);
+                    host.MapTag(fullName, tag.Address, tag.DataType, tag.Length);
                 }
             });
 
@@ -221,7 +221,7 @@ public sealed class PlcManager
                     {
                         var group = _store.GetGroup(tag.GroupId);
                         var fullName = group is not null ? $"{req.Name}.{group.Name}.{tag.Name}" : tag.Name;
-                        host.MapTag(fullName, tag.Address, tag.DataType, tag.StringLength);
+                        host.MapTag(fullName, tag.Address, tag.DataType, tag.Length);
                     }
                 });
 

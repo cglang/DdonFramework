@@ -14,18 +14,18 @@ namespace Ddon.VitrinPLC.Models
         public PlcDataType Type { get; init; }
 
         /// <summary>
-        /// 仅限 String 类型使用
+        /// String / Bytes 类型的长度（String 为字符数，Bytes 为字节数）
         /// </summary>
-        public int StringLength { get; init; } = 0;
+        public int Length { get; init; } = 0;
 
-        public TagDefinition(string name, string address, PlcDataType type, int stringLength = 0)
+        public TagDefinition(string name, string address, PlcDataType type, int length = 0)
         {
             if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Tag name cannot be empty.", nameof(name));
             if (string.IsNullOrWhiteSpace(address)) throw new ArgumentException("Tag address cannot be empty.", nameof(address));
             Name = name;
             Address = address;
             Type = type;
-            StringLength = stringLength;
+            Length = length;
         }
 
         public override string ToString() => $"[{Type}] {Name} @ {Address}";

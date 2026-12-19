@@ -221,7 +221,7 @@ namespace Ddon.VitrinPLC.SyncEngine
                         var oldV = ReadValue(oldData, tag);
                         var newV = ReadValue(newData, tag);
 
-                        if (!Equals(oldV, newV))
+                        if (!ValuesEqual(oldV, newV))
                         {
                             changes.Add(new TagChange
                             {
@@ -355,9 +355,25 @@ namespace Ddon.VitrinPLC.SyncEngine
                 PlcDataType.UInt32 => PlcCodec.Read<uint>(data, addr, 0, endian),
                 PlcDataType.Float => PlcCodec.Read<float>(data, addr, 0, endian),
                 PlcDataType.Double => PlcCodec.Read<double>(data, addr, 0, endian),
-                PlcDataType.String => PlcCodec.Read<string>(data, addr, tag.StringLength, endian),
+                PlcDataType.String => PlcCodec.Read<string>(data, addr, tag.Length, endian),
+                PlcDataType.Bytes => PlcCodec.Read<byte[]>(data, addr, tag.Length, endian),
                 _ => throw new NotSupportedException()
             };
+        }
+
+        private static bool ValuesEqual(object oldValue, object newValue)
+        {
+            if (oldValue is byte[] oldBytes && newValue is byte[] newBytes)
+            {
+                if (ReferenceEquals(oldBytes, newBytes)) return true;
+                if (oldBytes.Length != newBytes.Length) return false;
+                for (var i = 0; i < oldBytes.Length; i++)
+                {
+                    if (oldBytes[i] != newBytes[i]) return false;
+                }
+                return true;
+            }
+            return Equals(oldValue, newValue);
         }
 
         public async ValueTask DisposeAsync()
