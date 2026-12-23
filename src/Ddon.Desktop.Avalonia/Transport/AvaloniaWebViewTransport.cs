@@ -200,11 +200,12 @@ public class AvaloniaWebViewTransport : ITransport
         var safe = Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
         try
         {
-            await WebView.InvokeScript($"window.ui.onMessage(atob('{safe}'))");
+            // 页面或前端桥接尚未加载完成时 window.ui 可能还不存在，防御性判断避免脚本异常
+            await WebView.InvokeScript($"window.ui && window.ui.onMessage && window.ui.onMessage(atob('{safe}'))");
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "发送消息失败: Native → WebView | 类型: {Type}", type);
+            _logger.LogDebug(ex, "发送消息失败: Native → WebView | 类型: {Type}", type);
         }
     }
 
