@@ -48,6 +48,8 @@ framework/
 | Ddon.Plugin | - | 插件机制 |
 | Ddon.Workflow | - | 工作流引擎 (WorkflowCore) |
 | Ddon.UniPLC | - | 通用 PLC 通信框架 |
+| Ddon.Plc.Core | Ddon.Plc.Core | PLC 内存镜像基础库（`[PlcPoint]` / 扫描 / 事件 / 模拟传输） |
+| Ddon.Plc.Siemens | Ddon.Plc.Siemens | 西门子 PLC 实现（S7.Net 传输 + DB 地址解析） |
 | Ddon.VitrinPLC | - | Vitrin PLC 专用 |
 | Ddon.IoTClient | - | IoT 客户端 |
 | Ddon.IoTDevice | - | IoT 设备端 |

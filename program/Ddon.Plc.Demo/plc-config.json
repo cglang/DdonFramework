@@ -1,0 +1,10 @@
+{
+  "useSimulation": true,
+  "ip": "172.22.0.2",
+  "port": 102,
+  "rack": 0,
+  "slot": 0,
+  "cpuType": "S71500",
+  "readTimeoutMs": 2000,
+  "writeTimeoutMs": 2000
+}

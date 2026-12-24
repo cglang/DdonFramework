@@ -13,3 +13,5 @@ Ddon.VitrinPLC
 Ddon.Hosting
 Ddon.Desktop.Core
 Ddon.Desktop.Avalonia
+Ddon.Plc.Core
+Ddon.Plc.Siemens

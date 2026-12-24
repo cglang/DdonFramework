@@ -1,0 +1,11 @@
+{
+  "points": {
+    "Auto1PlanWeight": "DB6010.DBD540",
+    "Auto1Error": "DB6010.DBW544",
+    "RunFlag": "DB30.DBX0.0",
+    "LineName": "DB30.DBB20",
+    "Temperature": "DB6010.DBD560",
+    "RecipeName": "DB6010.DBB600",
+    "RfidBytes": "DB6010.DBB620"
+  }
+}

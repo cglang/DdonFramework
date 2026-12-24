@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>Ddon.Plc.Demo</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Ddon.Plc.Core\Ddon.Plc.Core.csproj" />
+    <ProjectReference Include="..\..\src\Ddon.Plc.Siemens\Ddon.Plc.Siemens.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="plc-addresses.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="plc-config.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
