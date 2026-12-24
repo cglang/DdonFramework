@@ -31,7 +31,8 @@ DdonFramework/
 - **字符串自定义编码**：`ASCII`、`UTF8`、`Unicode`、`GBK` 等（内置注册 CodePages）
 - **统一字节序开关**：`plc.Endian = PlcEndian.BigEndian / LittleEndian`
 - **连接与配置**：`PlcConnectionConfig` / `PlcEndpointConfig`（`plc-config.json` 加载）、`IPlcTransportFactory` 抽象；`PlcMirrorBase` 提供 `ConnectAsync` / `ConnectAndScanAsync` / `ScanAsync` / `DisconnectAsync`、`IsConnected`、`IsSimulation`、扫描后钩子 `OnScanCompleted()`
-- **内存镜像扫描**：`ScanAsync()` 一次扫描加载 PLC 数据，不触发状态更改事件
+- **内存镜像扫描**：`ScanAsync()` 一次扫描加载 PLC 数据，不触发状态更改事件；
+  **首次扫描（含重载地址配置后的下一次扫描）默认完全静默**：不锁存变化、不派发 `[PlcOnChanged]` 处理方法
 - **双帧数据与上升沿对比**：模型内部保存“当前读取到的 PLC 数据”和“上一次读取到的 PLC 数据”两份缓冲；
   - `GetPrevious<T>(name)`：读取上一次扫描到的 PLC 值
   - `GetCurrentAndPrevious<T>(name)`：同时读取当前镜像值与上一次 PLC 值
@@ -42,7 +43,7 @@ DdonFramework/
 - **点位值变化事件 `[PlcOnChanged]`**：
   - 直接标注在 DeviceModel 的点位属性上，绑定当前类中的实例方法；扫描发现值变化时自动派发调用
   - 支持触发条件 `AnyChange`（默认）、`RisingEdge`、`FallingEdge`、`RisingTo`（配合 `TargetValue`）
-  - `IgnoreInitialScan = true` 可忽略首次扫描，避免启动时点位初始即为高电平误触发
+  - `TriggerOnInitialScan = true` 可让该处理方法在首次扫描时也按触发条件派发；默认 `false`（首次扫描静默）
   - 支持签名：`M()`、`M(T newValue)`、`M(T oldValue, T newValue)`、`M(T oldValue, T newValue, CancellationToken)`，
     返回 `void` / `Task` / `ValueTask`
   - 方法在独立后台队列中串行执行（不占用扫描锁，可安全写 PLC / 访问数据库），异常通过 `HandlerError` 事件通知且不中断扫描

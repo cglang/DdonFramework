@@ -59,6 +59,10 @@ Console.WriteLine($"   RecipeName      = {plc.RecipeName}");
 Console.WriteLine($"   RfidBytes       = {Convert.ToHexString(plc.RfidBytes)}");
 Console.WriteLine($"   StatusWord      = {plc.StatusWord} (直接地址 DB30.DBW10)");
 Check(allEvents.Count == scanEventCountBefore, "首次扫描不应触发任何状态更改事件");
+await Task.Delay(100);
+Check(plc.WeightChangeHandlerCount == 0, "首次扫描默认不应派发 [PlcOnChanged] 处理方法");
+Check(plc.StatusWordInitialScanCount == 1, "显式 TriggerOnInitialScan=true 时首次扫描应派发 [PlcOnChanged] 处理方法");
+Check(!plc.IsRisingEdgeLatched<bool>(nameof(DemoLinePlc.RunFlag), true), "首次扫描不应锁存变化");
 if (plcConfig.UseSimulation)
 {
     Check(plc.Auto1PlanWeight == 12345, "首次扫描应读取到 Auto1PlanWeight=12345");

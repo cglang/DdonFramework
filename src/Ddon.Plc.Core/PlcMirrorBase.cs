@@ -120,6 +120,9 @@ public abstract class PlcMirrorBase : INotifyPropertyChanged, IDisposable, IAsyn
     /// <summary>地址配置版本号；扫描期间若配置变更则丢弃本次扫描结果。</summary>
     private int _addressVersion;
 
+    /// <summary>下一次成功提交的扫描是否视为初始扫描：初始扫描默认静默，不锁存变化也不派发事件。</summary>
+    private bool _initialScanPending = true;
+
     /// <summary>构造镜像实例。</summary>
     /// <param name="transport">底层 PLC 传输层。</param>
     /// <param name="addressConfigPath">可选的点位地址配置文件路径。</param>
@@ -473,6 +476,7 @@ public abstract class PlcMirrorBase : INotifyPropertyChanged, IDisposable, IAsyn
 
                 ScanVersion++;
                 LastScanTime = DateTime.Now;
+                _initialScanPending = false;
                 committed = true;
             }
 
@@ -522,6 +526,7 @@ public abstract class PlcMirrorBase : INotifyPropertyChanged, IDisposable, IAsyn
             _changedPoints.Clear();
             EnsureAllBuffersLocked();
             _addressVersion++;
+            _initialScanPending = true;
         }
     }
 
@@ -538,6 +543,7 @@ public abstract class PlcMirrorBase : INotifyPropertyChanged, IDisposable, IAsyn
             _changedPoints.Clear();
             EnsureAllBuffersLocked();
             _addressVersion++;
+            _initialScanPending = true;
         }
     }
 
@@ -727,7 +733,9 @@ public abstract class PlcMirrorBase : INotifyPropertyChanged, IDisposable, IAsyn
 
             if (!changed) continue;
 
-            _changedPoints.Add(point.PropertyName);
+            // 初始扫描默认静默：不锁存变化，仅显式启用 TriggerOnInitialScan 的处理方法可按条件派发
+            var isInitialScan = _initialScanPending;
+            if (!isInitialScan) _changedPoints.Add(point.PropertyName);
             if (point.ChangeHandlers.Count == 0) continue;
 
             var oldValue = PlcValueCodec.Read(
@@ -737,10 +745,9 @@ public abstract class PlcMirrorBase : INotifyPropertyChanged, IDisposable, IAsyn
                 point.PropertyType, current, offset, point.BitIndex,
                 point.Length, point.StringEncoding, Endian);
 
-            var isInitialScan = ScanVersion == 0;
             foreach (var handler in point.ChangeHandlers)
             {
-                if (isInitialScan && handler.IgnoreInitialScan) continue;
+                if (isInitialScan && !handler.TriggerOnInitialScan) continue;
                 if (!MatchesChangeTrigger(handler, oldValue, newValue)) continue;
                 notifications.Add(new PlcChangeNotification
                 {

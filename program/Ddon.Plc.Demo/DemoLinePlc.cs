@@ -15,12 +15,21 @@ public sealed class DemoLinePlc : PlcMirrorBase
     {
     }
 
+    private int _weightChangeHandlerCount;
+
+    /// <summary>Auto1PlanWeight 的默认 [PlcOnChanged] 处理方法被调用次数（首次扫描应不调用）。</summary>
+    public int WeightChangeHandlerCount => Volatile.Read(ref _weightChangeHandlerCount);
+
     [PlcPoint("Auto1PlanWeight", Description = "自动1计划重量（×10）")]
+    [PlcOnChanged(nameof(OnAuto1PlanWeightChanged))]
     public int Auto1PlanWeight
     {
         get => Get<int>();
         set => Set(value);
     }
+
+    private void OnAuto1PlanWeightChanged(int oldValue, int newValue)
+        => Interlocked.Increment(ref _weightChangeHandlerCount);
 
     private readonly List<(short OldValue, short NewValue)> _auto1ErrorChanges = [];
 
@@ -82,11 +91,20 @@ public sealed class DemoLinePlc : PlcMirrorBase
         set => Set(value);
     }
 
+    private int _statusWordInitialScanCount;
+
+    /// <summary>StatusWord 显式首次扫描处理方法被调用次数。</summary>
+    public int StatusWordInitialScanCount => Volatile.Read(ref _statusWordInitialScanCount);
+
     /// <summary>演示直接写死地址（不走配置名称）。</summary>
     [PlcPoint("DB30.DBW10", Description = "状态字（直接地址）")]
+    [PlcOnChanged(nameof(OnStatusWordInitialScan), TriggerOnInitialScan = true)]
     public ushort StatusWord
     {
         get => Get<ushort>();
         set => Set(value);
     }
+
+    private void OnStatusWordInitialScan(ushort oldValue, ushort newValue)
+        => Interlocked.Increment(ref _statusWordInitialScanCount);
 }

@@ -42,6 +42,9 @@ public sealed class PlcOnChangedAttribute : Attribute
     /// <summary>当 <see cref="Trigger"/> 为 <see cref="PlcChangeTrigger.RisingTo"/> 时的目标值（可自动转换为点位属性类型）。</summary>
     public object? TargetValue { get; set; }
 
-    /// <summary>是否忽略首次扫描（用于启动时点位初始已为高电平不触发的场景）。</summary>
-    public bool IgnoreInitialScan { get; set; }
+    /// <summary>
+    /// 是否在首次扫描时也按触发条件派发处理方法。默认 false：首次扫描默认静默，
+    /// 既不锁存变化也不派发任何 [PlcOnChanged] 处理方法；仅在显式设置为 true 时首次扫描才可能派发。
+    /// </summary>
+    public bool TriggerOnInitialScan { get; set; }
 }

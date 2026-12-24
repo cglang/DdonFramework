@@ -55,7 +55,8 @@ internal sealed class PlcPointChangeHandlerDescriptor
     public required PlcChangeTrigger Trigger { get; init; }
     public required object? TargetValue { get; init; }
     public required PlcChangeHandlerSignature Signature { get; init; }
-    public required bool IgnoreInitialScan { get; init; }
+    /// <summary>是否允许在首次扫描时按触发条件派发。</summary>
+    public required bool TriggerOnInitialScan { get; init; }
 }
 
 /// <summary>点位值变化处理方法签名类型。</summary>

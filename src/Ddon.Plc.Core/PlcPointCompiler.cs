@@ -131,7 +131,7 @@ internal static class PlcPointCompiler
                 Trigger = attribute.Trigger,
                 TargetValue = targetValue,
                 Signature = signature,
-                IgnoreInitialScan = attribute.IgnoreInitialScan,
+                TriggerOnInitialScan = attribute.TriggerOnInitialScan,
             });
         }
 
