@@ -30,7 +30,7 @@ DdonFramework/
 - **静态类型属性**：`bool/byte/sbyte/short/ushort/int/uint/long/ulong/float/double/string/byte[]`
 - **字符串自定义编码**：`ASCII`、`UTF8`、`Unicode`、`GBK` 等（内置注册 CodePages）
 - **统一字节序开关**：`plc.Endian = PlcEndian.BigEndian / LittleEndian`
-- **连接与配置**：`PlcConnectionConfig` / `PlcEndpointConfig`（`plc-config.json` 加载）、`IPlcTransportFactory` 抽象；`PlcMirrorBase` 提供 `ConnectAsync` / `ConnectAndScanAsync` / `ScanAsync` / `DisconnectAsync`、`IsConnected`、`IsSimulation`、扫描后钩子 `OnScanCompleted()`
+- **连接与配置**：Core 不做连接配置加载（避免协议泄漏），连接参数由协议包/宿主自行绑定（参考 Demo 的 `DemoPlcConnectionConfig` + `SiemensPlcTransportFactory`）；`PlcMirrorBase` 提供 `ConnectAsync` / `ConnectAndScanAsync` / `ScanAsync` / `DisconnectAsync`、`IsConnected`、`IsSimulation`、扫描后钩子 `OnScanCompleted()`
 - **内存镜像扫描**：`ScanAsync()` 一次扫描加载 PLC 数据，不触发状态更改事件；
   **首次扫描（含重载地址配置后的下一次扫描）默认完全静默**：不锁存变化、不派发 `[PlcOnChanged]` 处理方法
 - **双帧数据与上升沿对比**：模型内部保存“当前读取到的 PLC 数据”和“上一次读取到的 PLC 数据”两份缓冲；

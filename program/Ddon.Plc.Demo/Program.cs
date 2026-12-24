@@ -16,18 +16,11 @@ var plcConfig = DemoPlcConnectionConfig.Load(plcConfigPath);
 Console.WriteLine($"PLC 连接配置：IP={plcConfig.Ip}:{plcConfig.Port}，Rack={plcConfig.Rack}，Slot={plcConfig.Slot}，CPU={plcConfig.CpuType}，模拟模式={plcConfig.UseSimulation}");
 Console.WriteLine();
 
-SimulatedPlcTransport? simulated = null;
-IPlcTransport transport;
-if (plcConfig.UseSimulation)
+var transport = new SiemensPlcTransportFactory().Create(plcConfig.ToSiemensOptions(), plcConfig.UseSimulation);
+if (transport is SimulatedPlcTransport simulated)
 {
-    simulated = new SimulatedPlcTransport(new SiemensAddressParser());
     SeedPlcData(simulated);
     simulated.SeedBytes("DB6010", 760, Int32BigEndian(88888));
-    transport = simulated;
-}
-else
-{
-    transport = new SiemensPlcTransport(plcConfig.ToSiemensOptions());
 }
 
 using var plc = new DemoLinePlc(transport, configPath);

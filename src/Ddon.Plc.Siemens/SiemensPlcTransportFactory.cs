@@ -1,26 +1,19 @@
-using Ddon.Plc.Core.Configuration;
 using Ddon.Plc.Core.Transport;
 
 namespace Ddon.Plc.Siemens;
 
 /// <summary>西门子 PLC 传输层工厂：按开关创建模拟传输层或真实 S7 传输层。</summary>
-public sealed class SiemensPlcTransportFactory : IPlcTransportFactory
+public sealed class SiemensPlcTransportFactory
 {
-    public IPlcTransport Create(PlcEndpointConfig endpoint, bool simulation)
+    /// <summary>根据西门子连接参数与模拟开关创建传输层。</summary>
+    /// <param name="options">西门子 PLC 连接参数。</param>
+    /// <param name="simulation">是否创建模拟传输层。</param>
+    public IPlcTransport Create(SiemensPlcOptions options, bool simulation)
     {
-        ArgumentNullException.ThrowIfNull(endpoint);
+        ArgumentNullException.ThrowIfNull(options);
         if (simulation)
             return new SimulatedPlcTransport(new SiemensAddressParser());
 
-        return new SiemensPlcTransport(new SiemensPlcOptions
-        {
-            Ip = endpoint.Ip,
-            Port = endpoint.Port,
-            Rack = endpoint.Rack,
-            Slot = endpoint.Slot,
-            CpuType = endpoint.CpuType,
-            ReadTimeoutMs = endpoint.ReadTimeoutMs,
-            WriteTimeoutMs = endpoint.WriteTimeoutMs,
-        });
+        return new SiemensPlcTransport(options);
     }
 }
