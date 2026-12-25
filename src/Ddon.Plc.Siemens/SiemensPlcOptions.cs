@@ -12,4 +12,13 @@ public sealed class SiemensPlcOptions
 
     public int ReadTimeoutMs { get; set; } = 2000;
     public int WriteTimeoutMs { get; set; } = 2000;
+
+    /// <summary>断线后是否在下一次读写时自动重连；默认 true。</summary>
+    public bool AutoReconnect { get; set; } = true;
+
+    /// <summary>自动重连的最小退避时间（毫秒），默认 1000。</summary>
+    public int ReconnectMinDelayMs { get; set; } = 1000;
+
+    /// <summary>自动重连的最大退避时间（毫秒），默认 30000。</summary>
+    public int ReconnectMaxDelayMs { get; set; } = 30000;
 }
