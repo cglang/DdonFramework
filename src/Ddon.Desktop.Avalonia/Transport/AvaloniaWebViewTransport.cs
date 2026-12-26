@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Avalonia.Controls;
+using Avalonia.Threading;
 using Ddon.Desktop.Core.Bridge;
 using Ddon.Desktop.Core.Protocol;
 using Ddon.Desktop.Core.Transport;
@@ -194,14 +195,17 @@ public class AvaloniaWebViewTransport : ITransport
 
     private async Task PostMessage(string type, object data)
     {
-        if (WebView is null) return;
-
         var json = JsonSerializer.Serialize(new { type, data }, _jsonOptions);
         var safe = Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
+        var script = $"window.ui && window.ui.onMessage && window.ui.onMessage(atob('{safe}'))";
         try
         {
-            // 页面或前端桥接尚未加载完成时 window.ui 可能还不存在，防御性判断避免脚本异常
-            await WebView.InvokeScript($"window.ui && window.ui.onMessage && window.ui.onMessage(atob('{safe}'))");
+            // Windows WebView2 的 ExecuteScript 必须在 UI 线程调用，后台线程（PLC/推送服务）调用时需切回 UI 线程
+            await Dispatcher.UIThread.InvokeAsync(async () =>
+            {
+                if (WebView is not null)
+                    await WebView.InvokeScript(script);
+            });
         }
         catch (Exception ex)
         {
