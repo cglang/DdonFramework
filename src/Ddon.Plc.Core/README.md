@@ -52,6 +52,7 @@ DdonFramework/
   - 属性赋值：只修改镜像并触发 `PropertyChanged` / `PointChanged`
   - `WritePointAsync(name)`：把当前镜像值写入 PLC
   - `WriteAsync(value, name)`：写入 PLC、同步镜像并触发变化事件
+  - `PlcPoint<T>` 包裹属性：属性声明为 `public PlcPoint<int> X => new(this);`，`模型.X.Value` 读镜像值，`await 模型.X.WriteAsync(值)` 直接写 PLC（镜像在下一次扫描时更新）
   - `plc.Subscribe<T>("属性名", (oldValue, newValue) => ...)` 强类型订阅
 - **模拟传输层**：`SimulatedPlcTransport`，无 PLC 也可运行 Demo
 

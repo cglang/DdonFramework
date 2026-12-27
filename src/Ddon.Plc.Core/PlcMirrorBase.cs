@@ -356,26 +356,7 @@ public abstract class PlcMirrorBase : INotifyPropertyChanged, IDisposable, IAsyn
         await _ioGate.WaitAsync(ct);
         try
         {
-            PlcPointDescriptor point;
-            byte[]? payload = null;
-            lock (_sync)
-            {
-                // 重新获取点位描述，防止等待期间地址配置被重载
-                point = GetPointLocked(initialPoint.PropertyName);
-                ValidateValue(point, value);
-
-                // 非 bool 点位需先将值编码为字节负载；bool 点位使用位写入接口
-                if (point.PropertyType != typeof(bool))
-                {
-                    payload = PlcValueCodec.EncodePayload(
-                        point.PropertyType, point.Length, point.StringEncoding, value, Endian);
-                }
-            }
-
-            if (point.PropertyType == typeof(bool))
-                await _transport.WriteBitAsync(point.Area, point.ByteOffset, point.BitIndex, (bool)value!, ct);
-            else
-                await _transport.WriteBytesAsync(point.Area, point.ByteOffset, payload!, ct);
+            var point = await WritePlcLockedAsync(initialPoint, value, ct);
 
             // 写入成功后将新值同步到本地内存镜像
             object? oldValue;
@@ -406,6 +387,64 @@ public abstract class PlcMirrorBase : INotifyPropertyChanged, IDisposable, IAsyn
             });
 
             return (point, oldValue, newValue);
+        }
+        finally
+        {
+            _ioGate.Release();
+        }
+    }
+
+    /// <summary>把值编码并写入 PLC，不修改本地镜像；调用方须已持有 _ioGate。</summary>
+    private async Task<PlcPointDescriptor> WritePlcLockedAsync(
+        PlcPointDescriptor initialPoint,
+        object? value,
+        CancellationToken ct)
+    {
+        PlcPointDescriptor point;
+        byte[]? payload = null;
+        lock (_sync)
+        {
+            // 重新获取点位描述，防止等待期间地址配置被重载
+            point = GetPointLocked(initialPoint.PropertyName);
+            ValidateValue(point, value);
+
+            // 非 bool 点位需先将值编码为字节负载；bool 点位使用位写入接口
+            if (point.PropertyType != typeof(bool))
+            {
+                payload = PlcValueCodec.EncodePayload(
+                    point.PropertyType, point.Length, point.StringEncoding, value, Endian);
+            }
+        }
+
+        if (point.PropertyType == typeof(bool))
+            await _transport.WriteBitAsync(point.Area, point.ByteOffset, point.BitIndex, (bool)value!, ct);
+        else
+            await _transport.WriteBytesAsync(point.Area, point.ByteOffset, payload!, ct);
+        return point;
+    }
+
+    /// <summary>供 PlcPoint&lt;T&gt; 读取点位当前镜像值。</summary>
+    /// <param name="propertyName">点位属性名。</param>
+    internal T GetPointValue<T>(string propertyName) => Get<T>(propertyName);
+
+    /// <summary>供 PlcPoint&lt;T&gt; 直接写入 PLC：串行写入，不修改镜像（镜像在下一次 ScanAsync 时更新）。</summary>
+    /// <param name="propertyName">点位属性名。</param>
+    /// <param name="value">要写入的值。</param>
+    /// <param name="ct">取消令牌。</param>
+    internal async Task WritePointToPlcAsync<T>(string propertyName, T value, CancellationToken ct)
+    {
+        await _ioGate.WaitAsync(ct);
+        try
+        {
+            var point = await WritePlcLockedAsync(ResolvePoint(propertyName), value, ct);
+            RaisePointAccessed(new PlcPointAccessEventArgs
+            {
+                PropertyName = point.PropertyName,
+                Address = point.ResolvedAddress,
+                ConfigKey = point.ConfigKey,
+                Kind = PlcPointAccessKind.PlcWrite,
+                Value = PlcValueCodec.CloneForEvent(value),
+            });
         }
         finally
         {

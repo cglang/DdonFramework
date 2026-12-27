@@ -43,7 +43,7 @@ await plc.ConnectAsync();
 
 var scanEventCountBefore = allEvents.Count;
 await plc.ScanAsync();
-Console.WriteLine($"   Auto1PlanWeight = {plc.Auto1PlanWeight}");
+Console.WriteLine($"   Auto1PlanWeight = {plc.Auto1PlanWeight.Value}");
 Console.WriteLine($"   Auto1Error      = {plc.Auto1Error}");
 Console.WriteLine($"   RunFlag         = {plc.RunFlag}");
 Console.WriteLine($"   LineName        = {plc.LineName}");
@@ -58,19 +58,20 @@ Check(plc.StatusWordInitialScanCount == 1, "显式 TriggerOnInitialScan=true 时
 Check(!plc.IsRisingEdgeLatched<bool>(nameof(DemoLinePlc.RunFlag), true), "首次扫描不应锁存变化");
 if (plcConfig.UseSimulation)
 {
-    Check(plc.Auto1PlanWeight == 12345, "首次扫描应读取到 Auto1PlanWeight=12345");
+    Check(plc.Auto1PlanWeight.Value == 12345, "首次扫描应读取到 Auto1PlanWeight=12345");
 }
 Console.WriteLine($"   扫描后事件总数 = {allEvents.Count}（未触发事件，符合预期）");
 Console.WriteLine();
 
 
-Console.WriteLine("2. 属性赋值（只修改镜像，触发变化事件，不写 PLC）");
-var rawWeightBeforeLocalSet = DecodeInt32BigEndian(await transport.ReadBytesAsync("DB6010", 540, 4));
-plc.Auto1PlanWeight = 23456;
-Check(weightEvents.Count == 1, "属性赋值应触发强类型订阅事件");
-var rawWeightAfterLocalSet = DecodeInt32BigEndian(await transport.ReadBytesAsync("DB6010", 540, 4));
-Check(rawWeightAfterLocalSet == rawWeightBeforeLocalSet, "属性赋值不应直接写 PLC");
-Console.WriteLine($"   PLC 原始值仍为 = {rawWeightAfterLocalSet}");
+Console.WriteLine("2. PlcPoint<T> 包裹属性直接写 PLC（镜像在下一次扫描时更新）");
+await plc.Auto1PlanWeight.WriteAsync(23456);
+var rawWeightAfterDirectWrite = DecodeInt32BigEndian(await transport.ReadBytesAsync("DB6010", 540, 4));
+Check(rawWeightAfterDirectWrite == 23456, "WriteAsync 应直接写入 PLC");
+Check(weightEvents.Count == 0, "直接写 PLC 不应触发镜像变化事件");
+await plc.ScanAsync();
+Check(plc.Auto1PlanWeight.Value == 23456, "下一次扫描应更新镜像值");
+Console.WriteLine($"   PLC 原始值 = {rawWeightAfterDirectWrite}，扫描后 Value = {plc.Auto1PlanWeight.Value}");
 Console.WriteLine();
 
 Console.WriteLine("3. 将镜像值写入 PLC（WritePointAsync）");
@@ -92,18 +93,18 @@ Console.WriteLine("5. 模拟外部 PLC 改变后扫描（扫描静默更新，�
 await transport.WriteBytesAsync("DB6010", 540, Int32BigEndian(54321));
 var eventCountBeforeRescan = allEvents.Count;
 await plc.ScanAsync();
-Check(plc.Auto1PlanWeight == 54321, "扫描应加载 PLC 最新值 54321");
+Check(plc.Auto1PlanWeight.Value == 54321, "扫描应加载 PLC 最新值 54321");
 Check(allEvents.Count == eventCountBeforeRescan, "扫描加载 PLC 数据不应触发状态更改事件");
-Console.WriteLine($"   Auto1PlanWeight = {plc.Auto1PlanWeight}，事件总数保持 {allEvents.Count}（未触发，符合预期）");
+Console.WriteLine($"   Auto1PlanWeight = {plc.Auto1PlanWeight.Value}，事件总数保持 {allEvents.Count}（未触发，符合预期）");
 Console.WriteLine();
 
 Console.WriteLine("6. 统一字节序切换（大端 / 小端）");
 plc.ReloadAddressConfig(configPath);
 await plc.ScanAsync();
 plc.Endian = PlcEndian.BigEndian;
-Console.WriteLine($"   BigEndian    => Auto1PlanWeight = {plc.Auto1PlanWeight}");
+Console.WriteLine($"   BigEndian    => Auto1PlanWeight = {plc.Auto1PlanWeight.Value}");
 plc.Endian = PlcEndian.LittleEndian;
-Console.WriteLine($"   LittleEndian => Auto1PlanWeight = {plc.Auto1PlanWeight}");
+Console.WriteLine($"   LittleEndian => Auto1PlanWeight = {plc.Auto1PlanWeight.Value}");
 plc.Endian = PlcEndian.BigEndian;
 Console.WriteLine();
 
@@ -128,12 +129,12 @@ try
 {
     plc.ReloadAddressConfig(tempConfigPath);
     await plc.ScanAsync();
-    Check(plc.Auto1PlanWeight == 88888, "重载配置后应从新地址 DB6010.DBD760 读取 88888");
-    Console.WriteLine($"   重载后 Auto1PlanWeight = {plc.Auto1PlanWeight}（来自新地址 DB6010.DBD760）");
+    Check(plc.Auto1PlanWeight.Value == 88888, "重载配置后应从新地址 DB6010.DBD760 读取 88888");
+    Console.WriteLine($"   重载后 Auto1PlanWeight = {plc.Auto1PlanWeight.Value}（来自新地址 DB6010.DBD760）");
 
     plc.ReloadAddressConfig(configPath);
     await plc.ScanAsync();
-    Console.WriteLine($"   恢复原配置后 Auto1PlanWeight = {plc.Auto1PlanWeight}（来自 DB6010.DBD540）");
+    Console.WriteLine($"   恢复原配置后 Auto1PlanWeight = {plc.Auto1PlanWeight.Value}（来自 DB6010.DBD540）");
 }
 finally
 {

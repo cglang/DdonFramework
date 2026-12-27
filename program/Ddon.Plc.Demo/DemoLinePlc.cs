@@ -22,11 +22,7 @@ public sealed class DemoLinePlc : PlcMirrorBase
 
     [PlcPoint("Auto1PlanWeight", Description = "自动1计划重量（×10）")]
     [PlcOnChanged(nameof(OnAuto1PlanWeightChanged))]
-    public int Auto1PlanWeight
-    {
-        get => Get<int>();
-        set => Set(value);
-    }
+    public PlcPoint<int> Auto1PlanWeight => new(this);
 
     private void OnAuto1PlanWeightChanged(int oldValue, int newValue)
         => Interlocked.Increment(ref _weightChangeHandlerCount);

@@ -38,9 +38,10 @@ internal static class PlcPointCompiler
             var attribute = property.GetCustomAttribute<PlcPointAttribute>(inherit: true);
             if (attribute is null) continue;
 
-            // 点位属性必须可读可写
-            if (property.GetMethod is null || property.SetMethod is null)
-                throw new InvalidOperationException($"点位属性 {mirrorType.Name}.{property.Name} 必须同时具有 get/set 访问器。");
+            // 普通点位属性必须可读可写；PlcPoint<T> 包裹属性只需 get（写入走 WriteAsync）
+            var isWrapper = IsPlcPointWrapper(property.PropertyType);
+            if (property.GetMethod is null || (!isWrapper && property.SetMethod is null))
+                throw new InvalidOperationException($"点位属性 {mirrorType.Name}.{property.Name} 必须具有 get 访问器（普通属性还需 set）。");
 
             if (string.IsNullOrWhiteSpace(attribute.Address))
                 throw new InvalidOperationException($"点位属性 {mirrorType.Name}.{property.Name} 的 Address 不能为空。");
@@ -51,9 +52,10 @@ internal static class PlcPointCompiler
                 ? mapped.Trim()
                 : rawAddress;
 
+            var valueType = GetValueType(property.PropertyType);
             var length = GetPointLength(property, attribute);
             // 协议无关的类型/长度校验已在上方完成，协议地址语法与类型匹配由具体协议的解析器负责
-            var parsed = addressParser.Parse(resolvedAddress, property.PropertyType, length);
+            var parsed = addressParser.Parse(resolvedAddress, valueType, length);
             // 非字符串类型不需要编码，统一置为 ASCII 占位
             var encoding = ResolveEncoding(property, attribute);
 
@@ -61,7 +63,7 @@ internal static class PlcPointCompiler
             {
                 Property = property,
                 PropertyName = property.Name,
-                PropertyType = property.PropertyType,
+                PropertyType = valueType,
                 ConfigKey = rawAddress,
                 ResolvedAddress = resolvedAddress,
                 Area = parsed.Area,
@@ -121,7 +123,7 @@ internal static class PlcPointCompiler
                 if (attribute.TargetValue is null)
                     throw new InvalidOperationException(
                         $"点位属性 {mirrorType.Name}.{property.Name} 的 PlcOnChanged Trigger=RisingTo 时必须指定 TargetValue。");
-                targetValue = ConvertTargetValue(attribute.TargetValue, property.PropertyType, mirrorType, property);
+                targetValue = ConvertTargetValue(attribute.TargetValue, GetValueType(property.PropertyType), mirrorType, property);
             }
 
             result.Add(new PlcPointChangeHandlerDescriptor
@@ -153,7 +155,7 @@ internal static class PlcPointCompiler
             throw new InvalidOperationException(
                 $"点位属性 {mirrorType.Name}.{property.Name} 绑定的变化处理方法 {method.Name} 不支持 out/ref 参数。");
 
-        var valueType = property.PropertyType;
+        var valueType = GetValueType(property.PropertyType);
         if (parameters.Length == 0)
             return PlcChangeHandlerSignature.None;
         if (parameters.Length == 1 && parameters[0].ParameterType == valueType)
@@ -213,10 +215,18 @@ internal static class PlcPointCompiler
             $"点位属性 {mirrorType.Name}.{property.Name} 的 PlcOnChanged TargetValue 不支持点位类型 {targetType.Name}。");
     }
 
+    /// <summary>判断属性类型是否为 PlcPoint&lt;T&gt; 包裹类型。</summary>
+    private static bool IsPlcPointWrapper(Type propertyType)
+        => propertyType.IsGenericType && propertyType.GetGenericTypeDefinition() == typeof(PlcPoint<>);
+
+    /// <summary>取得点位的值类型：PlcPoint&lt;T&gt; 返回 T，其它类型原样返回。</summary>
+    private static Type GetValueType(Type propertyType)
+        => IsPlcPointWrapper(propertyType) ? propertyType.GetGenericArguments()[0] : propertyType;
+
     /// <summary>根据属性类型和特性配置计算点位占用的字节长度（协议无关）。</summary>
     private static int GetPointLength(PropertyInfo property, PlcPointAttribute attribute)
     {
-        var type = property.PropertyType;
+        var type = GetValueType(property.PropertyType);
         if (type == typeof(bool)) return 1;
         if (type == typeof(byte) || type == typeof(sbyte)) return 1;
         if (type == typeof(short) || type == typeof(ushort)) return 2;
@@ -238,7 +248,7 @@ internal static class PlcPointCompiler
     /// <summary>解析字符串点位的字符编码，支持常见编码别名与 .NET 编码名。</summary>
     private static Encoding ResolveEncoding(PropertyInfo property, PlcPointAttribute attribute)
     {
-        if (property.PropertyType != typeof(string))
+        if (GetValueType(property.PropertyType) != typeof(string))
             // 非字符串点位无需编码
             return Encoding.ASCII;
 
