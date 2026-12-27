@@ -223,6 +223,21 @@ await plc.ConnectAsync();
 await plc.ScanAsync();
 ```
 
+### 5. 依赖注入注册（西门子）
+
+```csharp
+// appsettings.json：每台 PLC 一个配置节点（连接参数 + 点位配置路径 + 扫描间隔）
+// "LinePlc": { "UseSimulation": false, "Ip": "192.168.0.1", "Rack": 0, "Slot": 1,
+//              "AddressConfigPath": "plc-addresses.json", "ScanIntervalMs": 100, "AutoConnect": true }
+
+services.AddSiemensPlc<DemoLinePlc>("LinePlc"); // 配置从容器中的 IConfiguration 读取 "LinePlc" 节点
+```
+
+- 模型以单例注册，并注册后台服务：`AutoConnect`（默认 true）为 true 时启动即连接，断开后自动重连；之后按 `ScanIntervalMs` 循环 `ScanAsync`；失败只记录日志并 1 秒后重试。宿主停止时主动断开连接。
+- 日志：DI 注册时自动调用 `plc.AttachLogger(logger)`，点位读取/镜像写入记 Debug，PLC 写入记 Information，变化处理异常记 Error；需要自定义时可继续订阅 `PointAccessed` / `HandlerError`。
+- 模型类需提供构造函数 `(IPlcTransport transport, string addressConfigPath)`。
+- 配置字段见 `SiemensPlcHostOptions`（继承 `SiemensPlcOptions`）。
+
 ## 运行 Demo
 
 ```bash
@@ -230,4 +245,4 @@ cd DdonFramework
 dotnet run --project program/Ddon.Plc.Demo
 ```
 
-Demo 已覆盖：扫描静默加载、属性本地修改事件、写入 PLC、外部变化扫描、大/小端切换、UTF8/ASCII 字符串、byte[]、配置文件地址动态重载及点位映射打印，所有断言校验通过。
+Demo 已覆盖：DI 注册与后台扫描、扫描静默加载、属性本地修改事件、写入 PLC、外部变化扫描、大/小端切换、UTF8/ASCII 字符串、byte[]、配置文件地址动态重载及点位映射打印，所有断言校验通过。

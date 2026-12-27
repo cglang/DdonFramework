@@ -1,6 +1,6 @@
 namespace Ddon.Plc.Siemens;
 
-public sealed class SiemensPlcOptions
+public class SiemensPlcOptions
 {
     public string Ip { get; set; } = "192.168.0.1";
     public int Port { get; set; } = 102;

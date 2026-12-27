@@ -3,6 +3,9 @@ using System.Text;
 using Ddon.Plc.Core;
 using Ddon.Plc.Demo;
 using Ddon.Plc.Siemens;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Ddon.Plc.Core.Transport;
 
 Console.OutputEncoding = Encoding.UTF8;
@@ -170,6 +173,58 @@ foreach (var info in plc.GetPointInfos())
 {
     Console.WriteLine($"   {info.PropertyName,-16} {info.ConfigKey,-16} -> {info.Address,-14} 类型={info.PropertyType,-7} 长度={info.Length,-3} 编码={info.Encoding}");
 }
+Console.WriteLine();
+
+Console.WriteLine("11. DI 注册：services.AddSiemensPlc<DemoLinePlc>(\"LinePlc\") 并由后台服务定时扫描");
+var di = new ServiceCollection();
+di.AddLogging();
+di.AddSingleton<IConfiguration>(new ConfigurationBuilder()
+    .SetBasePath(AppContext.BaseDirectory)
+    .AddJsonFile("appsettings.json")
+    .Build());
+di.AddSiemensPlc<DemoLinePlc>("LinePlc");
+await using var diProvider = di.BuildServiceProvider();
+var diPlc = diProvider.GetRequiredService<DemoLinePlc>();
+// 用户手动挂载的自定义处理：与默认日志并存，统计 PLC 写入次数
+var customWriteCount = 0;
+diPlc.PointAccessed += args => { if (args.Kind == PlcPointAccessKind.PlcWrite) customWriteCount++; };
+var hostedServices = diProvider.GetServices<IHostedService>().ToList();
+foreach (var hosted in hostedServices) await hosted.StartAsync(CancellationToken.None);
+for (var i = 0; i < 100 && !diPlc.IsConnected; i++) await Task.Delay(20); // 等待后台服务完成连接
+Check(diPlc.IsConnected, "DI 注册的 PLC 应由后台服务自动连接");
+await diPlc.Auto1PlanWeight.WriteAsync(777);
+await Task.Delay(500); // 等待后台扫描把 PLC 值同步回镜像
+Check(diPlc.Auto1PlanWeight.Value == 777, "后台定时扫描应把 PLC 写入值同步到镜像");
+Check(customWriteCount >= 1, "用户挂载的 PointAccessed 处理应收到 PLC 写入事件");
+Console.WriteLine($"   后台扫描后 Auto1PlanWeight = {diPlc.Auto1PlanWeight.Value}");
+foreach (var hosted in hostedServices) await hosted.StopAsync(CancellationToken.None);
+Check(!diPlc.IsConnected, "宿主停止后应主动断开 PLC 连接");
+
+// AutoConnect=false：后台服务不自动连接，需手动 ConnectAsync
+var manualDi = new ServiceCollection();
+manualDi.AddLogging();
+manualDi.AddSingleton<IConfiguration>(new ConfigurationBuilder()
+    .AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["Manual:UseSimulation"] = "true",
+        ["Manual:AddressConfigPath"] = configPath,
+        ["Manual:AutoConnect"] = "false",
+        ["Manual:ScanIntervalMs"] = "50",
+    })
+    .Build());
+manualDi.AddSiemensPlc<DemoLinePlc>("Manual");
+await using var manualProvider = manualDi.BuildServiceProvider();
+var manualPlc = manualProvider.GetRequiredService<DemoLinePlc>();
+var manualHosted = manualProvider.GetServices<IHostedService>().ToList();
+foreach (var hosted in manualHosted) await hosted.StartAsync(CancellationToken.None);
+await Task.Delay(200);
+Check(!manualPlc.IsConnected, "AutoConnect=false 时后台服务不应自动连接");
+await manualPlc.ConnectAsync();
+await Task.Delay(200);
+Check(manualPlc.IsConnected, "手动 ConnectAsync 后连接应保持");
+foreach (var hosted in manualHosted) await hosted.StopAsync(CancellationToken.None);
+Check(!manualPlc.IsConnected, "AutoConnect=false 的宿主停止后也应断开连接");
+Console.WriteLine("   AutoConnect=false：未自动连接，手动连接后正常，停止后已断开");
 Console.WriteLine();
 
 Console.WriteLine("=== Demo 全部校验通过 ===");
