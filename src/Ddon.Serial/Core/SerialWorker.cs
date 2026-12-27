@@ -11,6 +11,8 @@ namespace Ddon.Serial.Core
     {
         private readonly SerialPort _serialPort;
         private readonly CancellationTokenSource _receiveCts = new CancellationTokenSource();
+        // 串行化简写，避免多线程同时写串口导致字节交错
+        private readonly SemaphoreSlim _writeLock = new SemaphoreSlim(1, 1);
         private Task? _receiveTask;
         private bool _disposed;
 
@@ -68,10 +70,17 @@ namespace Ddon.Serial.Core
             return await _serialPort.BaseStream.ReadAsync(buffer, offset, count, cancellationToken);
         }
 
-        public Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken = default)
+        public async Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken = default)
         {
-            _serialPort.Write(buffer, offset, count);
-            return Task.CompletedTask;
+            await _writeLock.WaitAsync(cancellationToken);
+            try
+            {
+                _serialPort.Write(buffer, offset, count);
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
         }
 
         private async Task ReceiveLoopAsync(CancellationToken cancellationToken)
@@ -112,6 +121,7 @@ namespace Ddon.Serial.Core
 
             _receiveCts.Cancel();
             _receiveCts.Dispose();
+            _writeLock.Dispose();
 
             if (_serialPort.IsOpen)
                 _serialPort.Close();

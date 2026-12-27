@@ -21,7 +21,6 @@ namespace Ddon.Serial.Core
         private readonly ILogger? _logger;
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private readonly List<byte> _receiveBuffer = new List<byte>();
-        private Task? _receiveTask;
         private int _retryCount;
         private bool _disposed;
 
@@ -51,6 +50,9 @@ namespace Ddon.Serial.Core
 
         public bool IsRunning { get; private set; }
 
+        /// <summary>底层串口 Worker，供外部写入串口。</summary>
+        public ISerialWorker Worker => _worker;
+
         public async Task StartAsync(CancellationToken cancellationToken = default)
         {
             if (IsRunning) return;
@@ -72,11 +74,6 @@ namespace Ddon.Serial.Core
             _worker.ErrorOccurred -= OnErrorOccurred;
 
             _cts.Cancel();
-
-            if (_receiveTask != null)
-            {
-                try { await _receiveTask; } catch { }
-            }
 
             await _worker.CloseAsync(cancellationToken);
 
@@ -117,7 +114,8 @@ namespace Ddon.Serial.Core
 
         private void OnDataReceived(object? sender, byte[] data)
         {
-            _receiveTask = ProcessDataAsync(data, _cts.Token);
+            // 同步等待处理完成，保证数据按接收顺序串行处理，避免 _receiveBuffer 并发访问
+            ProcessDataAsync(data, _cts.Token).GetAwaiter().GetResult();
         }
 
         private void OnErrorOccurred(object? sender, Exception ex)

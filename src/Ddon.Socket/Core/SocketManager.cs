@@ -18,7 +18,8 @@ namespace Ddon.Socket.Core
 
         private readonly IServiceProvider? _serviceProvider;
 
-        private SocketServer? _server;
+        /// <summary>服务端监听实例集合，支持同时监听多个端口。</summary>
+        private readonly List<SocketServer> _servers = new List<SocketServer>();
 
         public SocketManager()
         {
@@ -77,7 +78,7 @@ namespace Ddon.Socket.Core
             var options = new SocketServerOptions();
             configureOptions(options);
 
-            _server = new SocketServer(name, options, configureEndpoint, this, _serviceProvider);
+            _servers.Add(new SocketServer(name, options, configureEndpoint, this, _serviceProvider));
         }
 
         public async Task StartAllAsync(CancellationToken cancellationToken = default)
@@ -88,22 +89,26 @@ namespace Ddon.Socket.Core
                 action(builder);
             }
 
-            if (_server != null)
+            // 各端点并行启动：某个端点连接失败进入重试时不能阻塞其他端点启动
+            var startTasks = new List<Task>(_servers.Count + _endpoints.Count);
+            foreach (var server in _servers)
             {
-                await _server.StartAsync(cancellationToken);
+                startTasks.Add(server.StartAsync(cancellationToken));
             }
 
             foreach (var endpoint in _endpoints.Values)
             {
-                await endpoint.StartAsync(cancellationToken);
+                startTasks.Add(endpoint.StartAsync(cancellationToken));
             }
+
+            await Task.WhenAll(startTasks);
         }
 
         public async Task StopAllAsync(CancellationToken cancellationToken = default)
         {
-            if (_server != null)
+            foreach (var server in _servers)
             {
-                await _server.StopAsync();
+                await server.StopAsync();
             }
 
             foreach (var endpoint in _endpoints.Values)

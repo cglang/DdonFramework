@@ -11,6 +11,9 @@ namespace Ddon.Serial.Abstractions
 
         bool IsRunning { get; }
 
+        /// <summary>底层串口 Worker，提供写入能力。</summary>
+        ISerialWorker Worker { get; }
+
         Task StartAsync(CancellationToken cancellationToken = default);
 
         Task StopAsync(CancellationToken cancellationToken = default);

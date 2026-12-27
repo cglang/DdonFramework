@@ -10,6 +10,8 @@ namespace Ddon.Socket.Core
     public class SocketWorker : ISocketWorker
     {
         private readonly SocketClientOptions? _options;
+        // 串行化发送，避免多线程同时写同一连接导致字节交错
+        private readonly SemaphoreSlim _sendLock = new SemaphoreSlim(1, 1);
         private TcpClient? _tcpClient;
         private NetworkStream? _stream;
         private CancellationTokenSource _receiveCts = new CancellationTokenSource();
@@ -95,11 +97,19 @@ namespace Ddon.Socket.Core
 
         public async Task<int> SendAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken = default)
         {
-            if (_stream == null) throw new InvalidOperationException("Not connected");
+            await _sendLock.WaitAsync(cancellationToken);
+            try
+            {
+                if (_stream == null) throw new InvalidOperationException("Not connected");
 
-            await _stream.WriteAsync(buffer, offset, count, cancellationToken);
-            await _stream.FlushAsync(cancellationToken);
-            return count;
+                await _stream.WriteAsync(buffer, offset, count, cancellationToken);
+                await _stream.FlushAsync(cancellationToken);
+                return count;
+            }
+            finally
+            {
+                _sendLock.Release();
+            }
         }
 
         private async Task ReceiveLoopAsync(CancellationToken cancellationToken)
@@ -137,6 +147,7 @@ namespace Ddon.Socket.Core
 
             _receiveCts?.Cancel();
             _receiveCts?.Dispose();
+            _sendLock.Dispose();
             _stream?.Dispose();
             _tcpClient?.Dispose();
         }

@@ -20,7 +20,6 @@ namespace Ddon.Socket.Core
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private readonly List<byte> _receiveBuffer = new List<byte>();
         private readonly bool _isServerEndpoint;
-        private Task? _receiveTask;
         private Task? _reconnectTask;
         private int _retryCount;
         private bool _disposed;
@@ -82,11 +81,6 @@ namespace Ddon.Socket.Core
             _worker.ErrorOccurred -= OnErrorOccurred;
             _worker.Disconnected -= OnDisconnected;
 
-            if (_receiveTask != null)
-            {
-                try { await _receiveTask; } catch { }
-            }
-
             await _worker.DisconnectAsync(cancellationToken);
 
             IsRunning = false;
@@ -126,7 +120,8 @@ namespace Ddon.Socket.Core
 
         private void OnDataReceived(object? sender, byte[] data)
         {
-            _receiveTask = ProcessDataAsync(data, _cts.Token);
+            // 同步等待处理完成，保证数据按接收顺序串行处理，避免 _receiveBuffer 并发访问
+            ProcessDataAsync(data, _cts.Token).GetAwaiter().GetResult();
         }
 
         private void OnErrorOccurred(object? sender, Exception ex)
@@ -205,6 +200,7 @@ namespace Ddon.Socket.Core
 
                     var context = new SocketContext
                     {
+                        ConnectionId = _worker.ConnectionId,
                         Buffer = frame,
                         Length = frame.Length,
                         ReceiveTime = DateTime.UtcNow,
