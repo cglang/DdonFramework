@@ -21,7 +21,7 @@ public class DemoService
     }
 
     /// <summary>
-    /// 启动后台定时模拟：定时修改状态对象并调用 NotifyChanged，前端页面自动刷新。
+    /// 启动后台定时模拟：定时通过 Mutate 更新状态对象，前端页面自动刷新。
     /// </summary>
     [BridgeMethod(Name = "Start")]
     public Task Start()
@@ -31,22 +31,22 @@ public class DemoService
             if (_timer is not null)
                 return Task.CompletedTask;
 
-            _state.Running = true;
-            _state.Message = "运行中";
+            _state.Mutate(() =>
+            {
+                _state.Running = true;
+                _state.Message = "运行中";
+            });
 
             _timer = new Timer(_ =>
             {
-                lock (_gate)
+                _state.Mutate(() =>
                 {
                     _state.Counter++;
                     _state.Speed = Math.Round(10 + Random.Shared.NextDouble() * 20, 1);
-                }
-
-                _state.NotifyChanged();
+                });
             }, null, TimeSpan.Zero, TimeSpan.FromMilliseconds(500));
         }
 
-        _state.NotifyChanged();
         return Task.CompletedTask;
     }
 
@@ -60,11 +60,13 @@ public class DemoService
         {
             _timer?.Dispose();
             _timer = null;
-            _state.Running = false;
-            _state.Message = "已停止";
         }
 
-        _state.NotifyChanged();
+        _state.Mutate(() =>
+        {
+            _state.Running = false;
+            _state.Message = "已停止";
+        });
         return Task.CompletedTask;
     }
 
@@ -74,13 +76,11 @@ public class DemoService
     [BridgeMethod(Name = "SetSpeed")]
     public Task SetSpeed(double speed)
     {
-        lock (_gate)
+        _state.Mutate(() =>
         {
             _state.Speed = speed;
             _state.Message = $"手动设置速度: {speed}";
-        }
-
-        _state.NotifyChanged();
+        });
         return Task.CompletedTask;
     }
 }

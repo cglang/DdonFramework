@@ -6,7 +6,7 @@ Ddon Desktop 前端桥接与自动状态同步 SDK。
 
 - 自动识别 WebView / 浏览器运行环境并创建对应传输通道。
 - 提供 `invoke` 调用后端桥接方法，业务无需关心消息协议。
-- 提供 `useState` 获取自动同步的响应式状态对象，后端 `BridgeState.NotifyChanged()` 后页面自动刷新。
+- 提供 `useState` 获取自动同步的响应式状态对象，后端 `BridgeState` 通过 `Mutate(...)` 更新后页面自动刷新，并按版本号丢弃过期快照。
 - 自动安装宿主约定的 `window.ui` 与 `window.injectBridge`，并处理 WebView 通道切换与 WebSocket 重连后的快照补齐。
 
 ## 使用

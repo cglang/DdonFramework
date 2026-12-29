@@ -4,13 +4,22 @@ import { createTransport, type Transport, type UiBridge } from './transport';
 export type { BridgeRequest, BridgeResponse, Transport, UiBridge } from './transport';
 export { BrowserTransport, WebViewTransport } from './transport';
 
-/** 状态快照推送消息结构 */
-interface StatePatch {
-  name: string;
+/** 状态快照响应（__state.get 返回值） */
+interface StateSnapshot {
+  /** 状态版本号，单调递增 */
+  version: number;
+  /** 状态对象快照 */
   data?: unknown;
 }
 
+/** 状态快照推送消息（__state.patch 事件负载） */
+interface StatePatch extends StateSnapshot {
+  /** 状态名称 */
+  name: string;
+}
+
 const stores = new Map<string, Record<string, any>>();
+const versions = new Map<string, number>();
 const userHandlers = new Map<string, (d: unknown) => void>();
 let activeTransport: Transport | null = null;
 let globalsInstalled = false;
@@ -21,11 +30,27 @@ function requireTransport(): Transport {
   return activeTransport!;
 }
 
+/**
+ * 应用状态快照：只有版本号比本地更新时才覆盖，避免旧的 HTTP 快照覆盖新的 WebSocket patch。
+ */
+function applyState(name: string, version: number, data: unknown): void {
+  const state = stores.get(name);
+  if (!state) return;
+
+  const currentVersion = versions.get(name);
+  if (currentVersion !== undefined && version <= currentVersion) return;
+
+  if (data && typeof data === 'object') Object.assign(state, data);
+  versions.set(name, version);
+}
+
 /** 重新拉取全部已创建状态的快照，用于通道重建或 WebSocket 重连后补齐变化 */
 function resyncStates(transport: Transport): void {
-  for (const [name, state] of stores) {
-    transport.invoke<Record<string, unknown>>('__state.get', { name })
-      .then(data => { if (data) Object.assign(state, data); })
+  for (const name of stores.keys()) {
+    transport.invoke<StateSnapshot | null>('__state.get', { name })
+      .then(snapshot => {
+        if (snapshot) applyState(name, snapshot.version, snapshot.data);
+      })
       .catch(() => { /* 通道未就绪时忽略，下次连接或页面挂载会重新拉取 */ });
   }
 }
@@ -40,9 +65,8 @@ export function initBridge(): void {
   const transport = createTransport();
   activeTransport = transport;
 
-  transport.on<StatePatch>('__state.patch', ({ name, data }) => {
-    const state = stores.get(name);
-    if (state && data) Object.assign(state, data);
+  transport.on<StatePatch>('__state.patch', ({ name, version, data }) => {
+    applyState(name, version, data);
   });
 
   for (const [eventName, handler] of userHandlers) {
@@ -111,7 +135,7 @@ export function off(eventName: string): void {
 
 /**
  * 获取按名称自动同步的响应式状态对象；
- * 后端状态对象调用 NotifyChanged 后，页面绑定的字段自动刷新。
+ * 后端状态对象更新后，页面绑定的字段自动刷新。
  */
 export function useState<T extends object>(name: string): T {
   installGlobals();
@@ -120,8 +144,10 @@ export function useState<T extends object>(name: string): T {
   if (!state) {
     state = reactive({} as Record<string, any>);
     stores.set(name, state);
-    requireTransport().invoke<Record<string, unknown>>('__state.get', { name })
-      .then(data => { if (data) Object.assign(state!, data); })
+    requireTransport().invoke<StateSnapshot | null>('__state.get', { name })
+      .then(snapshot => {
+        if (snapshot) applyState(name, snapshot.version, snapshot.data);
+      })
       .catch(() => {});
   }
 

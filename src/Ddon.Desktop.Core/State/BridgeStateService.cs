@@ -19,8 +19,8 @@ public class BridgeStateService
     }
 
     /// <summary>
-    /// 按状态名称获取当前完整快照；页面初始化时由前端 SDK 自动调用。
+    /// 按状态名称获取当前完整快照与版本号；页面初始化时由前端 SDK 自动调用。
     /// </summary>
     [BridgeMethod(Name = "get")]
-    public object? Get(string name) => _manager.GetSnapshot(name);
+    public BridgeStateSnapshot? Get(string name) => _manager.GetSnapshot(name);
 }
