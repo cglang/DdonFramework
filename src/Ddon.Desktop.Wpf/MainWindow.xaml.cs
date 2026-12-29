@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using Ddon.Desktop.Wpf.Transport;
 
@@ -6,6 +7,9 @@ namespace Ddon.Desktop.Wpf;
 public partial class MainWindow : Window
 {
     private WpfWebViewTransport? _transport;
+    private Func<Task>? _onClosing;
+    private bool _closing;
+    private bool _closingCompleted;
 
     /// <summary>是否开启 WebView2 开发者工具（F12 / 右键检查）。</summary>
     public bool EnableDevTools { get; private set; } = true;
@@ -13,6 +17,45 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Closing += OnClosing;
+    }
+
+    /// <summary>
+    /// 注册关闭前的异步清理逻辑（如停止 DesktopHost）。
+    /// </summary>
+    public void SetOnClosing(Func<Task> onClosing)
+    {
+        _onClosing = onClosing;
+    }
+
+    /// <summary>
+    /// 窗口关闭前先等待清理逻辑完成，再真正关闭，避免宿主未停止进程就退出。
+    /// </summary>
+    private async void OnClosing(object? sender, CancelEventArgs e)
+    {
+        if (_closingCompleted || _onClosing is null)
+            return;
+
+        // 先取消本次关闭，等待清理完成后再调用 Close() 真正关闭
+        e.Cancel = true;
+        if (_closing)
+            return;
+
+        _closing = true;
+        try
+        {
+            await _onClosing();
+        }
+        catch
+        {
+            // 清理异常不阻塞窗口退出
+        }
+        finally
+        {
+            _closingCompleted = true;
+            _closing = false;
+            Close();
+        }
     }
 
     public void ApplyConfig(string title, string loadingTitle, string loadingText, bool enableDevTools = true)

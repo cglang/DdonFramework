@@ -53,10 +53,11 @@ public abstract class DesktopApplication : Application
 
         _mainWindow = new MainWindow();
         _mainWindow.ApplyConfig(windowTitle, loadingTitle, loadingText, enableDevTools);
+        _mainWindow.SetOnClosing(() => _desktopHost?.StopAsync() ?? Task.CompletedTask);
         _mainWindow.Show();
 
         _desktopHost = new DesktopHost();
-        await _desktopHost.StartAsync(e.Args, builder =>
+        var app = await _desktopHost.StartAsync(e.Args, builder =>
         {
             ConfigureHost(builder);
             builder.UseUrls(backendUrls);
@@ -77,6 +78,13 @@ public abstract class DesktopApplication : Application
                 var transport = sp.GetRequiredService<WpfWebViewTransport>();
                 await _mainWindow.InitializeWebViewAsync(navigateUrl, transport);
             });
+        });
+
+        // 终端 Ctrl+C 会被 ASP.NET Core ConsoleLifetime 转换为 ApplicationStopping，
+        // 这里将其转成关窗，触发 OnExit 前的窗口关闭流程并正常退出进程。
+        app.Lifetime.ApplicationStopping.Register(() =>
+        {
+            _mainWindow?.Dispatcher.InvokeAsync(() => _mainWindow.Close());
         });
     }
 

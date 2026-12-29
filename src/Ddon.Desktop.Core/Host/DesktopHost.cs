@@ -10,6 +10,7 @@ namespace Ddon.Desktop.Core.Host;
 public class DesktopHost
 {
     private WebApplication? _app;
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
 
     public async Task<WebApplication> StartAsync(string[] args, Action<DesktopHostBuilder> configure)
     {
@@ -70,12 +71,31 @@ public class DesktopHost
         return app;
     }
 
+    /// <summary>
+    /// 停止并释放当前宿主；多次调用安全且会等待前一次停止完成。
+    /// </summary>
     public async Task StopAsync()
     {
-        if (_app is not null)
+        await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            await _app.StopAsync();
-            await _app.DisposeAsync();
+            var app = _app;
+            _app = null;
+            if (app is null)
+                return;
+
+            try
+            {
+                await app.StopAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                await app.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _lifecycleGate.Release();
         }
     }
 }

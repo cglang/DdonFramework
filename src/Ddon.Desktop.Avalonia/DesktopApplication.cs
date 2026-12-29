@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
 using Ddon.Desktop.Avalonia.Platform;
 using Ddon.Desktop.Avalonia.Transport;
 using Ddon.Desktop.Core.Bridge;
@@ -79,7 +80,7 @@ public abstract class DesktopApplication : Application
 
         // 窗体启动后，启动桌面服务
         _desktopHost = new DesktopHost();
-        await _desktopHost.StartAsync(e.Args, builder =>
+        var app = await _desktopHost.StartAsync(e.Args, builder =>
         {
             builder.UseUrls(backendUrls);
             builder.ConfigureServices(services =>
@@ -102,6 +103,13 @@ public abstract class DesktopApplication : Application
                 await Task.Delay(500);
                 mainWindow.SetLoadingText("正在准备浏览器引擎...");
             });
+        });
+
+        // 终端 Ctrl+C 会被 ASP.NET Core ConsoleLifetime 转换为 ApplicationStopping，
+        // 这里将其转成关窗，触发窗口关闭流程后正常退出 Avalonia UI 循环。
+        app.Lifetime.ApplicationStopping.Register(() =>
+        {
+            Dispatcher.UIThread.Post(() => mainWindow.Close());
         });
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
