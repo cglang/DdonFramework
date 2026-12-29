@@ -1,0 +1,16 @@
+{
+  "name": "@ddon/desktop-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Ddon Desktop 前端桥接与自动状态同步 SDK",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  }
+}

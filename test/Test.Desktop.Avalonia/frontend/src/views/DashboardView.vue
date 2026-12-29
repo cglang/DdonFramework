@@ -2,6 +2,7 @@
   import { ref, onMounted, onUnmounted } from 'vue';
   import { useRouter } from 'vue-router';
   import { ElMessage, ElMessageBox } from 'element-plus';
+  import { invoke, on, off } from '@ddon/desktop-sdk';
 
   const router = useRouter();
   type DataDict = Record<string, unknown>;
@@ -21,7 +22,7 @@
   async function readAll() {
     statusText.value = '读取中...';
     try {
-      data.value = await window.ui.invoke<DataDict>('Plc.ReadAllPlc');
+      data.value = await invoke<DataDict>('Plc.ReadAllPlc');
       statusText.value = '就绪';
     } catch (err: any) {
       statusText.value = `错误: ${err.message}`;
@@ -31,7 +32,7 @@
   async function writePlc(address: string) {
     try {
       const newValue = await ElMessageBox.prompt(`输入 ${address} 的新值:`, '写入', { inputPattern: /.+/, inputErrorMessage: '值不能为空' });
-      await window.ui.invoke('Plc.WritePlc', { address, value: newValue.value });
+      await invoke('Plc.WritePlc', { address, value: newValue.value });
       log(`已写入 ${address} = ${newValue.value}`, true);
       ElMessage.success(`写入 ${address} 成功`);
       await readAll();
@@ -52,7 +53,7 @@
 
   async function doLogout() {
     try {
-      await window.ui.invoke('Auth.Logout');
+      await invoke('Auth.Logout');
     } catch {}
     sessionStorage.removeItem('token');
     router.push('/login');
@@ -60,14 +61,14 @@
 
   onMounted(() => {
     readAll();
-    window.ui.on('PlcDataUpdatedEvent', (event: any) => {
+    on('PlcDataUpdatedEvent', (event: any) => {
       log(`数据变更: ${event.address} → ${JSON.stringify(event.value)}`);
     });
   });
 
   onUnmounted(() => {
     if (refreshTimer) clearInterval(refreshTimer);
-    window.ui.off('PlcDataUpdatedEvent');
+    off('PlcDataUpdatedEvent');
   });
 </script>
 

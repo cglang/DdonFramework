@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text;
-using System.Text.Json;
 using Ddon.Desktop.Core.Protocol;
 using Microsoft.AspNetCore.Http;
 
@@ -12,9 +11,14 @@ namespace Ddon.Desktop.Core.Transport;
 /// </summary>
 public class BrowserTransport : ITransport
 {
-    private readonly BridgeEventSubscriptions _subscriptions = new();
+    private readonly BridgeEventBus _eventBus;
     private readonly ConcurrentDictionary<Guid, WebSocketConnection> _connections = new();
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    /// <summary>创建浏览器传输。</summary>
+    public BrowserTransport(BridgeEventBus eventBus)
+    {
+        _eventBus = eventBus;
+    }
 
     /// <summary>
     /// 处理浏览器建立的 WebSocket 连接，保持接收循环直到客户端断开。
@@ -64,11 +68,9 @@ public class BrowserTransport : ITransport
         if (_connections.IsEmpty)
             return;
 
-        var message = JsonSerializer.Serialize(new
-        {
-            type = "event",
-            data = new BridgeEvent { Name = eventName, Data = data }
-        }, JsonOptions);
+        var message = BridgeMessageProtocol.SerializeEnvelope(
+            "event",
+            new BridgeEvent { Name = eventName, Data = data });
         var bytes = Encoding.UTF8.GetBytes(message);
 
         foreach (var pair in _connections)
@@ -96,23 +98,17 @@ public class BrowserTransport : ITransport
         }
     }
 
-    /// <summary>
-    /// 触发本地订阅的原生端事件处理器。
-    /// </summary>
-    public Task EmitAsync(string eventName, object? data = null)
-    {
-        _subscriptions.Invoke(eventName, data);
-        return Task.CompletedTask;
-    }
+    /// <summary>触发本地订阅的原生端事件处理器。</summary>
+    public Task EmitAsync(string eventName, object? data = null) => _eventBus.EmitAsync(eventName, data);
 
     /// <summary>订阅指定事件名。</summary>
-    public void On<T>(string eventName, Action<T> handler) => _subscriptions.Add(eventName, handler);
+    public void On<T>(string eventName, Action<T> handler) => _eventBus.On(eventName, handler);
 
     /// <summary>移除指定事件名的全部订阅。</summary>
-    public void Off(string eventName) => _subscriptions.Remove(eventName);
+    public void Off(string eventName) => _eventBus.Off(eventName);
 
     /// <summary>获取指定事件名的订阅者数量。</summary>
-    public int SubscriberCount(string eventName) => _subscriptions.Count(eventName);
+    public int SubscriberCount(string eventName) => _eventBus.SubscriberCount(eventName);
 
     /// <summary>浏览器模式无需注入脚本。</summary>
     public Task InjectBridgeAsync() => Task.CompletedTask;

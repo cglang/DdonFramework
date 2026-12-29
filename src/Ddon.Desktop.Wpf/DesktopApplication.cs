@@ -2,8 +2,8 @@ using System.Windows;
 using Ddon.Desktop.Core.Bridge;
 using Ddon.Desktop.Core.Host;
 using Ddon.Desktop.Core.Platform;
-using Ddon.Desktop.Core.Transport;
 using Ddon.Desktop.Wpf.Platform;
+using Ddon.Desktop.Wpf.Transport;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -67,15 +67,14 @@ public abstract class DesktopApplication : Application
                 // 窗口能力注册为桥接服务,前端通过 ui.invoke("window.xxx") 调用
                 services.AddSingleton<IWindow>(_ => new WpfWindow(_mainWindow!));
                 services.AddSingleton<WindowBridgeService>();
-                services.AddDesktopTransport<WebViewTransport>();
+                services.AddDesktopTransport<WpfWebViewTransport>();
                 ConfigureServices(services, Configuration);
             });
             builder.OnInitialized(async sp =>
             {
                 _mainWindow!.SetLoadingText("正在准备浏览器引擎...");
-                _mainWindow!.BridgeDispatcher = sp.GetRequiredService<IBridgeDispatcher>();
-                // 复用 DI 中的同一个 WebViewTransport，否则 IUiBridge.PublishAsync 拿到的实例没有 ChromeWebView
-                var transport = sp.GetRequiredService<WebViewTransport>();
+                // 复用 DI 中的同一个 WpfWebViewTransport，否则后端事件无法发送到当前窗口
+                var transport = sp.GetRequiredService<WpfWebViewTransport>();
                 await _mainWindow.InitializeWebViewAsync(navigateUrl, transport);
             });
         });

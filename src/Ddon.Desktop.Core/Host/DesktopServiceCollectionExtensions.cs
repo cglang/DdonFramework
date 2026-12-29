@@ -10,8 +10,10 @@ public static class DesktopServiceCollectionExtensions
 {
     public static IServiceCollection AddDesktop(this IServiceCollection services)
     {
+        services.AddSingleton<BridgeEventBus>();
+        services.AddSingleton<BridgeInvoker>();
         services.AddSingleton<BrowserTransport>();
-        // 默认提供浏览器传输作为 ITransport 兜底；桌面宿主注册自己的传输后会覆盖该映射
+        // 默认提供浏览器传输作为 ITransport；桌面宿主可继续追加自己的传输，所有传输都会收到事件广播
         services.AddSingleton<ITransport>(sp => sp.GetRequiredService<BrowserTransport>());
         services.AddSingleton<IUiBridge, UiBridge>();
         services.AddSingleton<IBridgeDispatcher, BridgeDispatcher>();

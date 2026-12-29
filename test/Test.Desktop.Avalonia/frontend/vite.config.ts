@@ -4,6 +4,11 @@ import { resolve } from 'path'
 
 export default defineConfig({
   plugins: [vue()],
+  resolve: {
+    alias: {
+      '@ddon/desktop-sdk': resolve(__dirname, '../../../src/Ddon.Desktop.Client/src/index.ts')
+    }
+  },
   server: {
     port: 5173,
     strictPort: true,

@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { invoke } from '@ddon/desktop-sdk'
 
 const router = useRouter()
 const username = ref('admin')
@@ -11,10 +12,10 @@ const loading = ref(false)
 async function doLogin() {
   loading.value = true
   try {
-    const token = await window.ui.invoke<string | null>('Auth.Login', { username: username.value, password: password.value })
+    const token = await invoke<string | null>('Auth.Login', { username: username.value, password: password.value })
     if (token) {
       sessionStorage.setItem('token', token)
-      await window.ui.invoke('Auth.StartPlcSimulator')
+      await invoke('Auth.StartPlcSimulator')
       router.push('/dashboard')
     } else {
       ElMessage.error('用户名或密码错误')

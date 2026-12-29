@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { useState } from '../state';
+import { invoke, useState } from '@ddon/desktop-sdk';
 
 /** 自动同步演示状态：与后端 DemoState 字段一一对应 */
 interface DemoState {
@@ -14,20 +14,16 @@ interface DemoState {
 const demo = useState<DemoState>('demo');
 const speedInput = ref(15);
 
-function invoke(method: string, payload?: unknown) {
-  window.ui.invoke(method, payload).catch((err: unknown) => console.error(err));
-}
-
 function start() {
-  invoke('Demo.Start');
+  invoke('Demo.Start').catch(console.error);
 }
 
 function stop() {
-  invoke('Demo.Stop');
+  invoke('Demo.Stop').catch(console.error);
 }
 
 function setSpeed() {
-  invoke('Demo.SetSpeed', { speed: speedInput.value });
+  invoke('Demo.SetSpeed', { speed: speedInput.value }).catch(console.error);
 }
 </script>
 
