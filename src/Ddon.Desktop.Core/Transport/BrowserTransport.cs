@@ -3,6 +3,8 @@ using System.Net.WebSockets;
 using System.Text;
 using Ddon.Desktop.Core.Protocol;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Ddon.Desktop.Core.Transport;
 
@@ -35,12 +37,17 @@ public class BrowserTransport : ITransport
         var id = Guid.NewGuid();
         _connections[id] = new WebSocketConnection(socket);
 
+        // 宿主停止时主动结束接收循环，避免 Kestrel 等待长连接直到 ShutdownTimeout
+        var stopping = context.RequestServices.GetService<IHostApplicationLifetime>()?.ApplicationStopping
+                       ?? CancellationToken.None;
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
+
         try
         {
             var buffer = new byte[1024];
-            while (socket.State == WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
+            while (socket.State == WebSocketState.Open && !linkedCts.IsCancellationRequested)
             {
-                var result = await socket.ReceiveAsync(buffer, context.RequestAborted);
+                var result = await socket.ReceiveAsync(buffer, linkedCts.Token);
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
                     await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "closed", CancellationToken.None);
@@ -57,6 +64,16 @@ public class BrowserTransport : ITransport
         finally
         {
             _connections.TryRemove(id, out _);
+            if (socket.State == WebSocketState.Open)
+            {
+                try
+                {
+                    await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "closed", CancellationToken.None);
+                }
+                catch
+                {
+                }
+            }
         }
     }
 
