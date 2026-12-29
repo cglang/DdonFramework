@@ -1,3 +1,5 @@
+import { bindStateSync } from './state';
+
 declare global {
   interface Window {
     ui: UiBridge,
@@ -129,4 +131,5 @@ globalThis.injectBridge = () => {
 
 export function init() {
   window.ui = createBridge()
+  bindStateSync();
 }

@@ -1,4 +1,5 @@
 using Ddon.Desktop.Avalonia;
+using Ddon.Desktop.Core.Host;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Test.Desktop.Avalonia.Services;
@@ -11,5 +12,8 @@ public partial class App : DesktopApplication
     {
         services.AddSingleton<AuthService>();
         services.AddSingleton<PlcReadService>();
+        // 自动同步演示：DemoState 的属性变化会自动刷新前端页面
+        services.AddBridgeState<DemoState>("demo");
+        services.AddSingleton<DemoService>();
     }
 }

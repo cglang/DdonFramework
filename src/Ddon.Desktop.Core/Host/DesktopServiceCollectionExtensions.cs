@@ -1,5 +1,6 @@
 using Ddon.Desktop.Core.Bridge;
 using Ddon.Desktop.Core.Platform;
+using Ddon.Desktop.Core.State;
 using Ddon.Desktop.Core.Transport;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -11,7 +12,23 @@ public static class DesktopServiceCollectionExtensions
     {
         services.AddSingleton<IUiBridge, UiBridge>();
         services.AddSingleton<IBridgeDispatcher, BridgeDispatcher>();
+        services.AddSingleton<BridgeStateManager>();
+        services.AddSingleton<BridgeStateService>();
         services.AddHttpClient();
+        return services;
+    }
+
+    /// <summary>
+    /// 登记一个自动同步状态：从 DI 解析 T 实例，状态对象调用 NotifyChanged 后把最新快照同步给前端。
+    /// </summary>
+    public static IServiceCollection AddBridgeState<T>(this IServiceCollection services, string name)
+        where T : BridgeState
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("状态名称不能为空", nameof(name));
+
+        services.AddSingleton<T>();
+        services.AddSingleton(new BridgeStateRegistration(name, typeof(T)));
         return services;
     }
 

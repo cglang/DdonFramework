@@ -83,6 +83,7 @@
           <el-button @click="toggleAutoRefresh" :type="autoRefresh ? 'warning' : 'default'">
             {{ autoRefresh ? '停止刷新' : '自动刷新' }}
           </el-button>
+          <el-button @click="router.push('/demo')" plain>自动同步演示</el-button>
           <el-button @click="doLogout" plain>退出登录</el-button>
         </el-button-group>
         <el-tag :type="statusText === '就绪' ? 'success' : 'danger'" style="margin-left: 10px">{{ statusText }}</el-tag>
