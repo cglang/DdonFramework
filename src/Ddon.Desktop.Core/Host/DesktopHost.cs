@@ -1,5 +1,7 @@
+using Ddon.Desktop.Core.Transport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -42,6 +44,18 @@ public class DesktopHost
             app.Urls.Add(url);
 
         app.UseCors();
+        app.UseWebSockets();
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path.Value?.Equals("/api/bridge/ws", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                var browserTransport = context.RequestServices.GetRequiredService<BrowserTransport>();
+                await browserTransport.HandleWebSocketAsync(context);
+                return;
+            }
+
+            await next();
+        });
         foreach (var aa in builder.ApplicationActions)
             aa(app);
         app.UseFileServer();

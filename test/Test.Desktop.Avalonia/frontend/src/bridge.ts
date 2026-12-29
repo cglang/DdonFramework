@@ -30,8 +30,43 @@ interface Transport {
 
 class BrowserTransport implements Transport {
   private baseUrl: string;
+  private handlers = new Map<string, (d: unknown) => void>();
+  private socket: WebSocket | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
   constructor(baseUrl = '') {
     this.baseUrl = baseUrl;
+    this.connectWebSocket();
+  }
+
+  private connectWebSocket(): void {
+    if (typeof WebSocket === 'undefined') return;
+
+    const base = this.baseUrl || window.location.origin;
+    const wsUrl = `${base.replace(/^http/, 'ws')}/api/bridge/ws`;
+    const socket = new WebSocket(wsUrl);
+    this.socket = socket;
+
+    socket.onmessage = (event) => {
+      if (typeof event.data === 'string') this.onMessage(event.data);
+    };
+
+    socket.onopen = () => {
+      // 连接建立/重连后通知状态层重新拉快照，补齐断开期间可能错过的变更
+      window.dispatchEvent(new CustomEvent('bridge:reconnected'));
+    };
+
+    socket.onclose = () => {
+      if (this.socket === socket) this.socket = null;
+      if (this.reconnectTimer === null) {
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          this.connectWebSocket();
+        }, 1000);
+      }
+    };
+
+    socket.onerror = () => socket.close();
   }
 
   async invoke<T>(method: string, payload?: unknown): Promise<T> {
@@ -46,11 +81,25 @@ class BrowserTransport implements Transport {
     await fetch(`${this.baseUrl}/api/bridge/event`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: eventName, data }) });
   }
 
-  on<T>(_eventName: string, _handler: (data: T) => void): void { }
+  on<T>(eventName: string, handler: (data: T) => void): void {
+    this.handlers.set(eventName, handler as (d: unknown) => void);
+  }
 
-  off(_eventName: string): void { }
+  off(eventName: string): void {
+    this.handlers.delete(eventName);
+  }
 
-  onMessage(_message: string): void { }
+  onMessage(message: string): void {
+    try {
+      const msg = JSON.parse(message);
+      if (msg.type === 'event') {
+        const handler = this.handlers.get(msg.data.name);
+        if (handler) handler(msg.data.data);
+      }
+    } catch {
+      // 忽略非桥接协议消息
+    }
+  }
 }
 
 class WebViewTransport implements Transport {

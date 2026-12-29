@@ -9,12 +9,29 @@ interface StatePatch {
 
 const stores = new Map<string, Record<string, any>>();
 let boundUi: object | null = null;
+let reconnectBound = false;
+
+/** 重新拉取全部已创建状态的快照，用于桥接重建或 WebSocket 重连后补齐变化。 */
+function resyncStates() {
+  if (!window.ui) return;
+
+  for (const [name, state] of stores) {
+    window.ui.invoke<Record<string, unknown>>('__state.get', { name })
+      .then(data => { if (data) Object.assign(state, data); })
+      .catch(() => { /* 桥接未就绪时忽略，后续页面挂载会重新拉取 */ });
+  }
+}
 
 /**
  * 绑定当前 window.ui 的内部状态同步监听；
- * 桥接对象重建时会重新绑定并重新拉取已有状态快照。
+ * 桥接对象重建/WebSocket 重连后会重新拉取已有状态快照。
  */
 export function bindStateSync() {
+  if (!reconnectBound) {
+    reconnectBound = true;
+    window.addEventListener('bridge:reconnected', resyncStates);
+  }
+
   if (!window.ui || boundUi === window.ui) return;
   boundUi = window.ui;
 
@@ -23,12 +40,7 @@ export function bindStateSync() {
     if (state && data) Object.assign(state, data);
   });
 
-  // 桥接 transport 可能被重新创建，重新拉一次快照，避免丢失初始化期间的状态
-  for (const [name, state] of stores) {
-    window.ui.invoke<Record<string, unknown>>('__state.get', { name })
-      .then(data => { if (data) Object.assign(state, data); })
-      .catch(() => { /* WebView 未就绪时忽略，后续页面挂载会重新拉取 */ });
-  }
+  resyncStates();
 }
 
 /**
